@@ -8,24 +8,15 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { MoodTag, TaskItem, TaskTier } from '../types/plan';
+import { TaskItem, TaskTier } from '../types/plan';
 import { formatMinutes } from '../utils/date';
 
 const ESTIMATE_PRESETS = [15, 30, 45, 60, 90, 120];
-
-const MOOD_OPTIONS: { id: MoodTag; label: string }[] = [
-  { id: 'flow', label: '进入心流' },
-  { id: 'steady', label: '节奏稳健' },
-  { id: 'tight', label: '略微紧绷' },
-  { id: 'recover', label: '休整蓄力' },
-];
 
 interface TaskBoardProps {
   tasks: TaskItem[];
   yesterdayUnfinishedCount: number;
   activeTimerTaskId: string | null;
-  reflection: string;
-  mood?: MoodTag;
   onAddTask: (title: string, tier: TaskTier, estimateMinutes: number) => void;
   onToggleTask: (taskId: string) => void;
   onSwitchTier: (taskId: string) => void;
@@ -33,7 +24,6 @@ interface TaskBoardProps {
   onDeleteTask: (taskId: string) => void;
   onStartFocusTask: (taskId: string) => void;
   onCarryOverYesterday: (asTier: TaskTier) => void;
-  onUpdateReflection: (reflection: string, mood?: MoodTag) => void;
 }
 
 /**
@@ -45,8 +35,6 @@ export function TaskBoard({
   tasks,
   yesterdayUnfinishedCount,
   activeTimerTaskId,
-  reflection,
-  mood,
   onAddTask,
   onToggleTask,
   onSwitchTier,
@@ -54,7 +42,6 @@ export function TaskBoard({
   onDeleteTask,
   onStartFocusTask,
   onCarryOverYesterday,
-  onUpdateReflection,
 }: TaskBoardProps) {
   const [title, setTitle] = useState('');
   const [tier, setTier] = useState<TaskTier>('core');
@@ -256,33 +243,6 @@ export function TaskBoard({
           bonusTasks.map(renderTaskRow)
         )}
       </div>
-
-      {/* 今日手记分组卡片 */}
-      <div className="section-header-row">
-        <h3 className="section-header-title">今日手记</h3>
-        <span className="section-header-meta">记录节奏感受，自动同步至云端</span>
-      </div>
-      <section className="apple-card" aria-label="今日微复盘">
-        <div className="segmented" style={{ marginBottom: 12 }} role="group" aria-label="今日状态">
-          {MOOD_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              aria-pressed={mood === opt.id}
-              onClick={() => onUpdateReflection(reflection, mood === opt.id ? undefined : opt.id)}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-        <textarea
-          className="apple-textarea"
-          placeholder="今天的余量安排是否舒适？在图书馆的专注度如何？明天想微调什么？"
-          value={reflection}
-          onChange={(e) => onUpdateReflection(e.target.value, mood)}
-          aria-label="今日手记内容"
-        />
-      </section>
     </div>
   );
 }

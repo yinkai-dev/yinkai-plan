@@ -41,7 +41,7 @@ export function CapacityBar({ summary, bufferRatio, onChangeBudget }: CapacityBa
   };
 
   return (
-    <section className="apple-card" aria-label="今日余量护栏">
+    <section className="apple-card capacity-card" aria-label="今日余量护栏">
       <div className="capacity-header">
         <div className="capacity-title-group">
           <h2 className="card-headline">今日余量与节奏</h2>

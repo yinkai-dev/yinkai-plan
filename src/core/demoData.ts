@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS } from './engine';
+import { createStarterProtocols, DEFAULT_SETTINGS } from './engine';
 import { DayRecord, LocationType, PlanState } from '../types/plan';
 import { getTodayKey, shiftDateKey } from '../utils/date';
 
@@ -96,6 +96,13 @@ export function buildDemoState(todayKey: string = getTodayKey()): PlanState {
       companion: '约了同学一起',
       checkedInAt: now,
     },
+    firstAction: '打开核心文档第 3 节，先写出第一段 200 字，首小时不看消息',
+    firstActionDone: false,
+    envChecklist: {
+      phoneAway: true,
+      tabsCleared: true,
+      workspaceReady: true,
+    },
     tasks: [
       {
         id: `demo-${todayKey}-1`,
@@ -148,6 +155,26 @@ export function buildDemoState(todayKey: string = getTodayKey()): PlanState {
     schemaVersion: 1,
     settings: { ...DEFAULT_SETTINGS },
     days,
+    protocols: createStarterProtocols(now),
+    frictionLogs: [
+      {
+        id: 'demo-friction-1',
+        scenario: '工作日中午 12 点准备吃饭',
+        dilemma: '滑外卖软件 15 分钟纠结吃哪家，吃完回来注意力散了',
+        resolved: true,
+        protocolId: 'starter-energy',
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'demo-friction-2',
+        scenario: '写完一小节遇到卡点时',
+        dilemma: '脑子里反复拉扯“要不先看 5 分钟手机歇会儿再想”',
+        resolved: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
     updatedAt: now,
   };
 }

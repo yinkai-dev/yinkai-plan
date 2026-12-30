@@ -4,7 +4,10 @@ import {
   calculateGamificationStats,
   createEmptyDay,
   createInitialState,
+  createStarterProtocols,
   DEFAULT_SETTINGS,
+  getActiveFrictionLogs,
+  getActiveProtocols,
   mergePlanState,
 } from './engine';
 import { DayRecord, PlanState, TaskItem } from '../types/plan';
@@ -175,5 +178,114 @@ describe('余量护栏与防破窗核心算法', () => {
     ]);
     expect(day.tasks.find((t) => t.id === 'shared-1')?.completed).toBe(true);
     expect(day.checkIn?.location).toBe('library');
+  });
+
+  it('跨设备合并应正确合并第一物理动作、环境清场、周期协议与决策卡点', () => {
+    const t1 = '2026-12-30T21:00:00.000Z';
+    const t2 = '2026-12-30T21:30:00.000Z';
+
+    const local: PlanState = {
+      schemaVersion: 1,
+      settings: { ...DEFAULT_SETTINGS },
+      updatedAt: t1,
+      protocols: [
+        ...createStarterProtocols(t1),
+        {
+          id: 'p-local',
+          title: '本地新增协议',
+          category: 'environment',
+          trigger: '进入自习室',
+          defaultAction: '手机放书包静音',
+          cycleDays: 30,
+          active: true,
+          createdAt: t1,
+          updatedAt: t1,
+        },
+      ],
+      frictionLogs: [
+        {
+          id: 'f-1',
+          scenario: '中午点外卖',
+          dilemma: '纠结吃哪家',
+          resolved: false,
+          createdAt: t1,
+          updatedAt: t1,
+        },
+      ],
+      days: {
+        '2026-12-31': {
+          ...createEmptyDay('2026-12-31', 360, t1),
+          firstAction: '打开论文草稿写 200 字',
+          envChecklist: { phoneAway: true, tabsCleared: true, workspaceReady: false },
+        },
+      },
+    };
+
+    const remote: PlanState = {
+      schemaVersion: 1,
+      settings: { ...DEFAULT_SETTINGS },
+      updatedAt: t2,
+      protocols: [
+        {
+          ...createStarterProtocols(t1)[0],
+          active: false,
+          updatedAt: t2,
+        },
+        {
+          id: 'p-remote',
+          title: '远端新增协议',
+          category: 'energy',
+          trigger: '午饭前',
+          defaultAction: '轮换 3 家默认外卖',
+          cycleDays: 30,
+          active: true,
+          createdAt: t2,
+          updatedAt: t2,
+        },
+      ],
+      frictionLogs: [
+        {
+          id: 'f-1',
+          scenario: '中午点外卖',
+          dilemma: '纠结吃哪家',
+          resolved: true,
+          protocolId: 'p-remote',
+          createdAt: t1,
+          updatedAt: t2,
+        },
+        {
+          id: 'f-deleted',
+          scenario: '测试删除',
+          dilemma: '旧记录',
+          resolved: false,
+          deleted: true,
+          createdAt: t1,
+          updatedAt: t2,
+        },
+      ],
+      days: {
+        '2026-12-31': {
+          ...createEmptyDay('2026-12-31', 360, t2),
+          firstAction: '打开论文第 3 节写完对比第一段',
+          firstActionDone: true,
+          envChecklist: { phoneAway: true, tabsCleared: true, workspaceReady: true },
+        },
+      },
+    };
+
+    const merged = mergePlanState(local, remote);
+    expect(merged.days['2026-12-31'].firstAction).toBe('打开论文第 3 节写完对比第一段');
+    expect(merged.days['2026-12-31'].firstActionDone).toBe(true);
+    expect(merged.days['2026-12-31'].envChecklist?.workspaceReady).toBe(true);
+
+    const activeProtocols = getActiveProtocols(merged);
+    expect(activeProtocols.map((p) => p.id)).toContain('p-local');
+    expect(activeProtocols.map((p) => p.id)).toContain('p-remote');
+    expect(activeProtocols.find((p) => p.id === 'starter-startup')?.active).toBe(false);
+
+    const activeFrictions = getActiveFrictionLogs(merged);
+    expect(activeFrictions).toHaveLength(1);
+    expect(activeFrictions[0].resolved).toBe(true);
+    expect(activeFrictions[0].protocolId).toBe('p-remote');
   });
 });

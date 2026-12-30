@@ -1,8 +1,12 @@
 import {
   DayRecord,
+  DecisionProtocol,
+  EnvChecklist,
+  FrictionLogItem,
   LocationType,
   PlanSettings,
   PlanState,
+  ProtocolCategory,
   TaskItem,
 } from '../types/plan';
 import { getRecentDateKeys, getTodayKey, shiftDateKey } from '../utils/date';
@@ -14,8 +18,81 @@ export const DEFAULT_SETTINGS: PlanSettings = {
   displayName: 'Yinkai',
 };
 
+export const DEFAULT_ENV_CHECKLIST: EnvChecklist = {
+  phoneAway: false,
+  tabsCleared: false,
+  workspaceReady: false,
+};
+
+export const PROTOCOL_CATEGORY_META: Record<
+  ProtocolCategory,
+  { label: string; shortLabel: string; tip: string }
+> = {
+  startup: {
+    label: '启动协议',
+    shortLabel: '启动',
+    tip: '固定时间、阵地与第一步动作，坐下直接进入执行态',
+  },
+  energy: {
+    label: '补给与休息',
+    shortLabel: '饮食/休息',
+    tip: '固定轮换饮食与合法休息方式，消灭选餐和刷手机拉扯',
+  },
+  environment: {
+    label: '物理隔离',
+    shortLabel: '环境',
+    tip: '把手机与无关网页移出视线，从根源删除隐形选择题',
+  },
+  fallback: {
+    label: '低谷兜底',
+    shortLabel: '兜底',
+    tip: '状态差或被打断时自动降级，防破窗且不陷入重新规划',
+  },
+};
+
 /**
- * 创建全新的初始状态，并附带当天的空白记录
+ * 推荐的 3 条初始 30 天周期协议（开箱即用，可自由改写或暂停）
+ */
+export function createStarterProtocols(now: string = new Date().toISOString()): DecisionProtocol[] {
+  return [
+    {
+      id: 'starter-startup',
+      title: '首小时只做不选协议',
+      category: 'startup',
+      trigger: '工作日到达图书馆或书桌前',
+      defaultAction: '不刷消息、不重排大局，直接照着昨晚写好的「第一物理动作」先开跑 25 分钟',
+      cycleDays: 30,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'starter-energy',
+      title: '低摩擦选餐与课间休息',
+      category: 'energy',
+      trigger: '工作日午/晚饭前，或每个番茄钟结束间隙',
+      defaultAction: '用餐从 3 家常吃默认清单轮换；课间只喝水、远眺或走动 5 分钟，不打开信息流',
+      cycleDays: 30,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'starter-fallback',
+      title: '低谷防破窗降级预案',
+      category: 'fallback',
+      trigger: '精力极差、情绪低落或日程突然被打断时',
+      defaultAction: '停止自责与反复重排，自动降级为「只做 1 个 25 分钟专注段或 1 件核心底线」，守住连胜即过关',
+      cycleDays: 30,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+}
+
+/**
+ * 创建全新的初始状态，并附带当天的空白记录与推荐周期协议
  */
 export function createInitialState(todayKey: string = getTodayKey()): PlanState {
   const now = new Date().toISOString();
@@ -25,6 +102,8 @@ export function createInitialState(todayKey: string = getTodayKey()): PlanState 
     days: {
       [todayKey]: createEmptyDay(todayKey, DEFAULT_SETTINGS.defaultBudgetMinutes, now),
     },
+    protocols: createStarterProtocols(now),
+    frictionLogs: [],
     updatedAt: now,
   };
 }
@@ -51,6 +130,22 @@ export function createEmptyDay(
 export function getActiveTasks(day?: DayRecord): TaskItem[] {
   if (!day) return [];
   return day.tasks.filter((t) => !t.deleted);
+}
+
+/**
+ * 获取未删除的周期默认协议
+ */
+export function getActiveProtocols(state?: PlanState): DecisionProtocol[] {
+  if (!state?.protocols) return [];
+  return state.protocols.filter((p) => !p.deleted);
+}
+
+/**
+ * 获取未删除的决策卡点记录
+ */
+export function getActiveFrictionLogs(state?: PlanState): FrictionLogItem[] {
+  if (!state?.frictionLogs) return [];
+  return state.frictionLogs.filter((f) => !f.deleted);
 }
 
 /**
@@ -564,6 +659,18 @@ export function mergePlanState(local: PlanState, remote: PlanState): PlanState {
       budgetMinutes: remoteIsNewer ? rDay.budgetMinutes : lDay.budgetMinutes,
       tasks: mergedTasks,
       checkIn: mergedCheckIn,
+      firstAction: remoteIsNewer
+        ? rDay.firstAction ?? lDay.firstAction
+        : lDay.firstAction ?? rDay.firstAction,
+      firstActionDone: remoteIsNewer
+        ? rDay.firstActionDone ?? lDay.firstActionDone
+        : lDay.firstActionDone ?? rDay.firstActionDone,
+      envChecklist: remoteIsNewer
+        ? rDay.envChecklist ?? lDay.envChecklist
+        : lDay.envChecklist ?? rDay.envChecklist,
+      eveningHandoffAt: remoteIsNewer
+        ? rDay.eveningHandoffAt ?? lDay.eveningHandoffAt
+        : lDay.eveningHandoffAt ?? rDay.eveningHandoffAt,
       reflection: remoteIsNewer
         ? rDay.reflection ?? lDay.reflection
         : lDay.reflection ?? rDay.reflection,
@@ -572,11 +679,50 @@ export function mergePlanState(local: PlanState, remote: PlanState): PlanState {
     };
   }
 
-  return {
+  // 合并周期默认协议（按 id 去重，取 updatedAt 更新者）
+  const protocolMap = new Map<string, DecisionProtocol>();
+  for (const p of local.protocols ?? []) {
+    protocolMap.set(p.id, p);
+  }
+  for (const p of remote.protocols ?? []) {
+    const existing = protocolMap.get(p.id);
+    if (!existing || (p.updatedAt || '') > (existing.updatedAt || '')) {
+      protocolMap.set(p.id, p);
+    }
+  }
+  const mergedProtocols = Array.from(protocolMap.values()).sort((a, b) =>
+    (a.createdAt || '').localeCompare(b.createdAt || '')
+  );
+
+  // 合并决策卡点扫描记录（按 id 去重，取 updatedAt 更新者）
+  const frictionMap = new Map<string, FrictionLogItem>();
+  for (const f of local.frictionLogs ?? []) {
+    frictionMap.set(f.id, f);
+  }
+  for (const f of remote.frictionLogs ?? []) {
+    const existing = frictionMap.get(f.id);
+    if (!existing || (f.updatedAt || '') > (existing.updatedAt || '')) {
+      frictionMap.set(f.id, f);
+    }
+  }
+  const mergedFrictionLogs = Array.from(frictionMap.values()).sort((a, b) =>
+    (a.createdAt || '').localeCompare(b.createdAt || '')
+  );
+
+  const result: PlanState = {
     schemaVersion: 1,
     settings: newerSettings,
     days: mergedDays,
     updatedAt:
       (remote.updatedAt || '') > (local.updatedAt || '') ? remote.updatedAt : local.updatedAt,
   };
+
+  if (local.protocols !== undefined || remote.protocols !== undefined) {
+    result.protocols = mergedProtocols;
+  }
+  if (local.frictionLogs !== undefined || remote.frictionLogs !== undefined) {
+    result.frictionLogs = mergedFrictionLogs;
+  }
+
+  return result;
 }

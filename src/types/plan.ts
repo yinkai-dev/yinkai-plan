@@ -16,6 +16,59 @@ export type LocationType = 'library' | 'cafe' | 'office' | 'home';
 export type MoodTag = 'flow' | 'steady' | 'tight' | 'recover';
 
 /**
+ * 周期默认协议分类（减少高频、低乐趣、高摩擦日常决策）
+ */
+export type ProtocolCategory = 'startup' | 'energy' | 'environment' | 'fallback';
+
+/**
+ * 30 天周期默认协议（把每日选择题降级交给基底神经节自动运行）
+ */
+export interface DecisionProtocol {
+  id: string;
+  title: string;
+  category: ProtocolCategory;
+  /** 触发场景，例如「到达图书馆座位时」 */
+  trigger: string;
+  /** 默认动作，例如「直接执行昨晚写好的第一物理动作，首小时不重排计划」 */
+  defaultAction: string;
+  /** 周期天数，默认 30 天 */
+  cycleDays: number;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+  deleted?: boolean;
+}
+
+/**
+ * 决策卡点扫描记录（捕获日常让人停顿拉扯的微决策）
+ */
+export interface FrictionLogItem {
+  id: string;
+  /** 触发场景 */
+  scenario: string;
+  /** 内心拉扯的问题 */
+  dilemma: string;
+  /** 是否已转化为默认协议并消灭 */
+  resolved: boolean;
+  protocolId?: string;
+  createdAt: string;
+  updatedAt: string;
+  deleted?: boolean;
+}
+
+/**
+ * 物理环境防分心检查（消灭视线内的隐形选择题）
+ */
+export interface EnvChecklist {
+  /** 手机已物理隔离（放书包 / 倒扣静音 / 放视线外） */
+  phoneAway: boolean;
+  /** 电脑无关网页与娱乐标签已关闭 */
+  tabsCleared: boolean;
+  /** 下一步要用的文档或代码窗口已提前留在屏幕上 */
+  workspaceReady: boolean;
+}
+
+/**
  * 单个任务项
  */
 export interface TaskItem {
@@ -59,6 +112,14 @@ export interface DayRecord {
   budgetMinutes: number;
   tasks: TaskItem[];
   checkIn?: LocationCheckIn;
+  /** 今日第一物理动作（前一天晚间规划者留给今天执行者的具体动作，开机即做） */
+  firstAction?: string;
+  /** 今日第一物理动作是否已完成 */
+  firstActionDone?: boolean;
+  /** 物理环境清场检查 */
+  envChecklist?: EnvChecklist;
+  /** 当晚完成「明日交接」的时间戳 ISO 字符串 */
+  eveningHandoffAt?: string;
   /** 今日微复盘文字 */
   reflection?: string;
   mood?: MoodTag;
@@ -81,13 +142,17 @@ export interface PlanSettings {
 }
 
 /**
- * 持久化与 GitHub 同步的完整应用状态
+ * 持久化与云端同步的完整应用状态
  */
 export interface PlanState {
   schemaVersion: 1;
   settings: PlanSettings;
   /** 按日期 YYYY-MM-DD 索引的每日记录 */
   days: Record<string, DayRecord>;
+  /** 周期默认协议列表（跨设备同步） */
+  protocols?: DecisionProtocol[];
+  /** 日常决策卡点扫描记录（跨设备同步） */
+  frictionLogs?: FrictionLogItem[];
   /** 整个状态最近一次实质性修改时间 ISO 字符串 */
   updatedAt: string;
 }

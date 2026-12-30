@@ -10,21 +10,30 @@ import {
   PanelLeft,
   Pause,
   RefreshCw,
+  Repeat,
   Settings,
 } from 'lucide-react';
 import { BrandMark } from './components/BrandMark';
 import { CapacityBar } from './components/CapacityBar';
 import { AppearanceMode, CloudSyncModal } from './components/CloudSyncModal';
+import { EveningHandoffCard } from './components/EveningHandoffCard';
+import { FirstActionCard } from './components/FirstActionCard';
 import { FocusTimerCard } from './components/FocusTimerCard';
 import { GamificationCard } from './components/GamificationCard';
 import { HeatmapAndBadges } from './components/HeatmapAndBadges';
 import { LocationCheckInCard } from './components/LocationCheckInCard';
+import { ProtocolsView } from './components/ProtocolsView';
+import { ReflectionCard } from './components/ReflectionCard';
 import { TaskBoard } from './components/TaskBoard';
 import { buildDemoState } from './core/demoData';
 import {
   calculateDayCapacity,
   calculateGamificationStats,
   createEmptyDay,
+  createStarterProtocols,
+  DEFAULT_ENV_CHECKLIST,
+  getActiveFrictionLogs,
+  getActiveProtocols,
   getActiveTasks,
   LOCATION_META,
   mergePlanState,
@@ -61,9 +70,13 @@ import {
 import {
   AuthUserSummary,
   DayRecord,
+  DecisionProtocol,
+  EnvChecklist,
+  FrictionLogItem,
   LocationCheckIn,
   MoodTag,
   PlanState,
+  ProtocolCategory,
   SupabaseProjectConfig,
   SyncStatus,
   TaskItem,
@@ -71,7 +84,7 @@ import {
 } from './types/plan';
 import { formatReadableDate, getTodayKey, shiftDateKey } from './utils/date';
 
-type NavSection = 'today' | 'focus' | 'insights';
+type NavSection = 'today' | 'focus' | 'protocols' | 'insights';
 
 const APPEARANCE_KEY = 'yinkai_plan_appearance_v2';
 const DEFAULT_DOCUMENT_TITLE = 'Yinkai Plan · 余量计划与图书馆出征舱';
@@ -98,6 +111,7 @@ export function App() {
   const initialResolved = useMemo(() => resolveSupabaseConfig(), []);
 
   const [section, setSection] = useState<NavSection>('today');
+  const [workMode, setWorkMode] = useState<'plan' | 'execute'>('plan');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [planState, setPlanState] = useState<PlanState>(() => loadLocalState());
@@ -412,6 +426,29 @@ export function App() {
   );
 
   const activeTasks = useMemo(() => getActiveTasks(currentDay), [currentDay]);
+
+  const activeProtocols = useMemo(() => getActiveProtocols(planState), [planState]);
+  const activeFrictionLogs = useMemo(() => getActiveFrictionLogs(planState), [planState]);
+
+  const tomorrowKey = shiftDateKey(selectedDate, 1);
+  const tomorrowDay = planState.days[tomorrowKey];
+  const tomorrowCoreCount = useMemo(
+    () => getActiveTasks(tomorrowDay).filter((t) => t.tier === 'core').length,
+    [tomorrowDay]
+  );
+
+  const nextCoreTask = useMemo(
+    () => activeTasks.find((t) => t.tier === 'core' && !t.completed) ?? null,
+    [activeTasks]
+  );
+  const remainingCoreCount = useMemo(
+    () => activeTasks.filter((t) => t.tier === 'core' && !t.completed).length,
+    [activeTasks]
+  );
+  const fallbackProtocol = useMemo(
+    () => activeProtocols.find((p) => p.active && p.category === 'fallback'),
+    [activeProtocols]
+  );
 
   const capacitySummary = useMemo(
     () => calculateDayCapacity(currentDay, planState.settings),
@@ -730,6 +767,213 @@ export function App() {
     }));
   };
 
+  const handleSaveFirstAction = (action: string) => {
+    mutateDay(selectedDate, (day) => ({
+      ...day,
+      firstAction: action,
+      firstActionDone: action ? Boolean(day.firstActionDone) : false,
+    }));
+    showToast(action ? '已锁定今日第一物理动作' : '已清空第一物理动作');
+  };
+
+  const handleToggleFirstActionDone = () => {
+    const nextDone = !currentDay.firstActionDone;
+    mutateDay(selectedDate, (day) => ({
+      ...day,
+      firstActionDone: !day.firstActionDone,
+    }));
+    if (nextDone) {
+      showToast('第一步已破冰启动，顺势进入深度状态');
+    }
+  };
+
+  const handleToggleEnvItem = (key: keyof EnvChecklist) => {
+    mutateDay(selectedDate, (day) => {
+      const current = day.envChecklist ?? DEFAULT_ENV_CHECKLIST;
+      return {
+        ...day,
+        envChecklist: {
+          ...current,
+          [key]: !current[key],
+        },
+      };
+    });
+  };
+
+  const handleSaveTomorrowHandoff = (payload: {
+    firstAction: string;
+    extraCoreTitle?: string;
+    extraCoreMinutes?: number;
+    envChecklist: EnvChecklist;
+  }) => {
+    const now = new Date().toISOString();
+    setPlanState((prev) => {
+      const curDay =
+        prev.days[selectedDate] ?? createEmptyDay(selectedDate, prev.settings.defaultBudgetMinutes, now);
+      const nextDay =
+        prev.days[tomorrowKey] ?? createEmptyDay(tomorrowKey, prev.settings.defaultBudgetMinutes, now);
+
+      const extraTasks: TaskItem[] = payload.extraCoreTitle
+        ? [
+            ...nextDay.tasks,
+            {
+              id: createTaskId(),
+              title: payload.extraCoreTitle,
+              tier: 'core',
+              estimateMinutes: payload.extraCoreMinutes ?? 45,
+              focusedMinutes: 0,
+              completed: false,
+              createdAt: now,
+              updatedAt: now,
+            },
+          ]
+        : nextDay.tasks;
+
+      return {
+        ...prev,
+        days: {
+          ...prev.days,
+          [selectedDate]: {
+            ...curDay,
+            eveningHandoffAt: now,
+            updatedAt: now,
+          },
+          [tomorrowKey]: {
+            ...nextDay,
+            firstAction: payload.firstAction || nextDay.firstAction,
+            firstActionDone: false,
+            envChecklist: payload.envChecklist,
+            tasks: extraTasks,
+            updatedAt: now,
+          },
+        },
+        updatedAt: now,
+      };
+    });
+    scheduleCloudPush();
+    showToast('已为明天铺好跑道，明早坐下只做不选');
+  };
+
+  const handleAddProtocol = (payload: {
+    title: string;
+    category: ProtocolCategory;
+    trigger: string;
+    defaultAction: string;
+    cycleDays: number;
+    fromFrictionId?: string;
+  }) => {
+    const now = new Date().toISOString();
+    const newId = createTaskId();
+    const newProtocol: DecisionProtocol = {
+      id: newId,
+      title: payload.title,
+      category: payload.category,
+      trigger: payload.trigger,
+      defaultAction: payload.defaultAction,
+      cycleDays: payload.cycleDays,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    setPlanState((prev) => ({
+      ...prev,
+      protocols: [...(prev.protocols ?? []), newProtocol],
+      frictionLogs: payload.fromFrictionId
+        ? (prev.frictionLogs ?? []).map((f) =>
+            f.id === payload.fromFrictionId
+              ? { ...f, resolved: true, protocolId: newId, updatedAt: now }
+              : f
+          )
+        : prev.frictionLogs,
+      updatedAt: now,
+    }));
+    scheduleCloudPush();
+    showToast(payload.fromFrictionId ? '卡点已消灭，升级为周期默认协议' : '已新增周期默认协议');
+  };
+
+  const handleToggleProtocol = (protocolId: string) => {
+    const now = new Date().toISOString();
+    setPlanState((prev) => ({
+      ...prev,
+      protocols: (prev.protocols ?? []).map((p) =>
+        p.id === protocolId ? { ...p, active: !p.active, updatedAt: now } : p
+      ),
+      updatedAt: now,
+    }));
+    scheduleCloudPush();
+  };
+
+  const handleDeleteProtocol = (protocolId: string) => {
+    const now = new Date().toISOString();
+    setPlanState((prev) => ({
+      ...prev,
+      protocols: (prev.protocols ?? []).map((p) =>
+        p.id === protocolId ? { ...p, deleted: true, updatedAt: now } : p
+      ),
+      updatedAt: now,
+    }));
+    scheduleCloudPush();
+  };
+
+  const handleLoadStarterProtocols = () => {
+    const now = new Date().toISOString();
+    const starters = createStarterProtocols(now).map((s) => ({
+      ...s,
+      id: createTaskId(),
+    }));
+    setPlanState((prev) => ({
+      ...prev,
+      protocols: [...(prev.protocols ?? []), ...starters],
+      updatedAt: now,
+    }));
+    scheduleCloudPush();
+    showToast('已载入 3 条推荐 30 天默认协议');
+  };
+
+  const handleAddFrictionLog = (scenario: string, dilemma: string) => {
+    const now = new Date().toISOString();
+    const newItem: FrictionLogItem = {
+      id: createTaskId(),
+      scenario,
+      dilemma,
+      resolved: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setPlanState((prev) => ({
+      ...prev,
+      frictionLogs: [...(prev.frictionLogs ?? []), newItem],
+      updatedAt: now,
+    }));
+    scheduleCloudPush();
+    showToast('已捕获一条决策卡点');
+  };
+
+  const handleToggleFrictionResolved = (frictionId: string) => {
+    const now = new Date().toISOString();
+    setPlanState((prev) => ({
+      ...prev,
+      frictionLogs: (prev.frictionLogs ?? []).map((f) =>
+        f.id === frictionId ? { ...f, resolved: !f.resolved, updatedAt: now } : f
+      ),
+      updatedAt: now,
+    }));
+    scheduleCloudPush();
+  };
+
+  const handleDeleteFrictionLog = (frictionId: string) => {
+    const now = new Date().toISOString();
+    setPlanState((prev) => ({
+      ...prev,
+      frictionLogs: (prev.frictionLogs ?? []).map((f) =>
+        f.id === frictionId ? { ...f, deleted: true, updatedAt: now } : f
+      ),
+      updatedAt: now,
+    }));
+    scheduleCloudPush();
+  };
+
   const handleSaveSupabaseConfig = (nextConfig: SupabaseProjectConfig) => {
     setSupabaseConfig(nextConfig);
     setConfigSource('local');
@@ -787,6 +1031,13 @@ export function App() {
         : currentDay.checkIn
           ? LOCATION_META[currentDay.checkIn.location].shortLabel
           : '未打卡',
+    },
+    {
+      id: 'protocols',
+      label: '默认协议',
+      shortLabel: '协议',
+      icon: Repeat,
+      badge: `${activeProtocols.filter((p) => p.active).length}条`,
     },
     {
       id: 'insights',
@@ -857,6 +1108,10 @@ export function App() {
           <div className="sidebar-stat-line">
             <span>近 30 天外出</span>
             <strong>{gamificationStats.recent30PublicDays} 天</strong>
+          </div>
+          <div className="sidebar-stat-line">
+            <span>运行协议</span>
+            <strong>{activeProtocols.filter((p) => p.active).length} 条</strong>
           </div>
           <div className="sidebar-stat-line">
             <span>当前等级</span>
@@ -976,62 +1231,184 @@ export function App() {
             <>
               <div className="page-header">
                 <div>
-                  <h1 className="page-title">今日计划</h1>
+                  <h1 className="page-title">
+                    {workMode === 'execute' ? '纯净执行态' : '今日计划'}
+                  </h1>
                   <p className="page-subtitle">
-                    适度紧迫感 · 保留 20% 安全余量 · 守住核心底线不破窗
+                    {workMode === 'execute'
+                      ? '屏蔽杂音 · 只做不选 · 把前额叶带宽全部留给手头这一件事'
+                      : '适度紧迫感 · 保留 20% 安全余量 · 守住核心底线不破窗'}
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  className="venue-quick-pill"
-                  onClick={() => setSection('focus')}
-                >
-                  <MapPin
-                    size={15}
-                    style={{
-                      color: currentDay.checkIn ? 'var(--green)' : 'var(--accent)',
-                    }}
-                  />
-                  <span>
-                    {currentDay.checkIn
-                      ? `${LOCATION_META[currentDay.checkIn.location].shortLabel}${
-                          currentDay.checkIn.placeLabel ? ` · ${currentDay.checkIn.placeLabel}` : ''
-                        }`
-                      : '去图书馆打卡专注'}
-                  </span>
-                </button>
+                <div className="header-controls-row">
+                  <div className="segmented" role="group" aria-label="切换规划态与执行态">
+                    <button
+                      type="button"
+                      aria-pressed={workMode === 'plan'}
+                      onClick={() => setWorkMode('plan')}
+                    >
+                      规划态
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={workMode === 'execute'}
+                      onClick={() => setWorkMode('execute')}
+                    >
+                      执行态
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="venue-quick-pill"
+                    onClick={() => setSection('focus')}
+                  >
+                    <MapPin
+                      size={15}
+                      style={{
+                        color: currentDay.checkIn ? 'var(--green)' : 'var(--accent)',
+                      }}
+                    />
+                    <span>
+                      {currentDay.checkIn
+                        ? `${LOCATION_META[currentDay.checkIn.location].shortLabel}${
+                            currentDay.checkIn.placeLabel ? ` · ${currentDay.checkIn.placeLabel}` : ''
+                          }`
+                        : '去图书馆打卡专注'}
+                    </span>
+                  </button>
+                </div>
               </div>
 
-              <CapacityBar
-                summary={capacitySummary}
-                bufferRatio={planState.settings.bufferRatio}
-                onChangeBudget={handleChangeBudget}
-              />
+              {workMode === 'execute' ? (
+                <div className="execution-centered-wrap">
+                  <FirstActionCard
+                    firstAction={currentDay.firstAction ?? ''}
+                    firstActionDone={Boolean(currentDay.firstActionDone)}
+                    envChecklist={currentDay.envChecklist}
+                    executionMode
+                    nextCoreTask={nextCoreTask}
+                    remainingCoreCount={remainingCoreCount}
+                    fallbackProtocol={fallbackProtocol}
+                    onSaveFirstAction={handleSaveFirstAction}
+                    onToggleFirstActionDone={handleToggleFirstActionDone}
+                    onToggleEnvItem={handleToggleEnvItem}
+                    onStartFocusTask={(id) => {
+                      if (timerState.running && timerState.taskId && timerState.taskId !== id) {
+                        setSection('focus');
+                        showToast('当前已有专注计时进行中，可先暂停或入账后再切换任务');
+                        return;
+                      }
+                      handleSelectTimerTask(id);
+                      setSection('focus');
+                      showToast('已定位到专注节奏舱，点击开始专注即可');
+                    }}
+                    onStartQuickFocus={() => setSection('focus')}
+                    onToggleTask={handleToggleTask}
+                    onSwitchMode={setWorkMode}
+                  />
+                </div>
+              ) : (
+                <div className="desktop-split-layout">
+                  <div className="desktop-primary-col">
+                    <FirstActionCard
+                      firstAction={currentDay.firstAction ?? ''}
+                      firstActionDone={Boolean(currentDay.firstActionDone)}
+                      envChecklist={currentDay.envChecklist}
+                      executionMode={false}
+                      nextCoreTask={nextCoreTask}
+                      remainingCoreCount={remainingCoreCount}
+                      fallbackProtocol={fallbackProtocol}
+                      onSaveFirstAction={handleSaveFirstAction}
+                      onToggleFirstActionDone={handleToggleFirstActionDone}
+                      onToggleEnvItem={handleToggleEnvItem}
+                      onStartFocusTask={(id) => {
+                        if (timerState.running && timerState.taskId && timerState.taskId !== id) {
+                          setSection('focus');
+                          showToast('当前已有专注计时进行中，可先暂停或入账后再切换任务');
+                          return;
+                        }
+                        handleSelectTimerTask(id);
+                        setSection('focus');
+                        showToast('已定位到专注节奏舱，点击开始专注即可');
+                      }}
+                      onStartQuickFocus={() => setSection('focus')}
+                      onToggleTask={handleToggleTask}
+                      onSwitchMode={setWorkMode}
+                    />
 
-              <TaskBoard
-                tasks={activeTasks}
-                yesterdayUnfinishedCount={yesterdayUnfinished.length}
-                activeTimerTaskId={activeTimerTaskId}
-                reflection={currentDay.reflection ?? ''}
-                mood={currentDay.mood}
-                onAddTask={handleAddTask}
-                onToggleTask={handleToggleTask}
-                onSwitchTier={handleSwitchTier}
-                onPostponeTask={handlePostponeTask}
-                onDeleteTask={handleDeleteTask}
-                onStartFocusTask={(id) => {
-                  if (timerState.running && timerState.taskId && timerState.taskId !== id) {
-                    setSection('focus');
-                    showToast('当前已有专注计时进行中，可先暂停或入账后再切换任务');
-                    return;
-                  }
-                  handleSelectTimerTask(id);
-                  setSection('focus');
-                  showToast('已定位到专注节奏舱，点击开始专注即可');
-                }}
-                onCarryOverYesterday={handleCarryOverYesterday}
-                onUpdateReflection={handleUpdateReflection}
+                    <TaskBoard
+                      tasks={activeTasks}
+                      yesterdayUnfinishedCount={yesterdayUnfinished.length}
+                      activeTimerTaskId={activeTimerTaskId}
+                      onAddTask={handleAddTask}
+                      onToggleTask={handleToggleTask}
+                      onSwitchTier={handleSwitchTier}
+                      onPostponeTask={handlePostponeTask}
+                      onDeleteTask={handleDeleteTask}
+                      onStartFocusTask={(id) => {
+                        if (timerState.running && timerState.taskId && timerState.taskId !== id) {
+                          setSection('focus');
+                          showToast('当前已有专注计时进行中，可先暂停或入账后再切换任务');
+                          return;
+                        }
+                        handleSelectTimerTask(id);
+                        setSection('focus');
+                        showToast('已定位到专注节奏舱，点击开始专注即可');
+                      }}
+                      onCarryOverYesterday={handleCarryOverYesterday}
+                    />
+                  </div>
+
+                  <aside className="desktop-inspector-col" aria-label="余量仪表与晚间交接">
+                    <CapacityBar
+                      summary={capacitySummary}
+                      bufferRatio={planState.settings.bufferRatio}
+                      onChangeBudget={handleChangeBudget}
+                    />
+
+                    <EveningHandoffCard
+                      tomorrowLabel={formatReadableDate(tomorrowKey, todayKey)}
+                      tomorrowFirstAction={tomorrowDay?.firstAction ?? ''}
+                      tomorrowCoreCount={tomorrowCoreCount}
+                      eveningHandoffAt={currentDay.eveningHandoffAt}
+                      tomorrowEnvChecklist={tomorrowDay?.envChecklist}
+                      onSaveTomorrowHandoff={handleSaveTomorrowHandoff}
+                    />
+
+                    <ReflectionCard
+                      reflection={currentDay.reflection ?? ''}
+                      mood={currentDay.mood}
+                      onUpdateReflection={handleUpdateReflection}
+                    />
+                  </aside>
+                </div>
+              )}
+            </>
+          )}
+
+          {section === 'protocols' && (
+            <>
+              <div className="page-header">
+                <div>
+                  <h1 className="page-title">默认协议与减负</h1>
+                  <p className="page-subtitle">
+                    精准消灭高频、低乐趣、高摩擦的微决策，把前额叶留给真正重要的事
+                  </p>
+                </div>
+              </div>
+
+              <ProtocolsView
+                protocols={activeProtocols}
+                frictionLogs={activeFrictionLogs}
+                onAddProtocol={handleAddProtocol}
+                onToggleProtocol={handleToggleProtocol}
+                onDeleteProtocol={handleDeleteProtocol}
+                onLoadStarterProtocols={handleLoadStarterProtocols}
+                onAddFrictionLog={handleAddFrictionLog}
+                onToggleFrictionResolved={handleToggleFrictionResolved}
+                onDeleteFrictionLog={handleDeleteFrictionLog}
               />
             </>
           )}
