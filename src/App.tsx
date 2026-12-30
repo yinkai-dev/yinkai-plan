@@ -8,6 +8,7 @@ import {
   Library,
   MapPin,
   PanelLeft,
+  Pause,
   RefreshCw,
   Settings,
 } from 'lucide-react';
@@ -28,6 +29,24 @@ import {
   LOCATION_META,
   mergePlanState,
 } from './core/engine';
+import {
+  bindFocusTimerTask,
+  FOCUS_TIMER_STORAGE_KEY,
+  FocusTimerMode,
+  FocusTimerState,
+  FocusTimerTaskRef,
+  formatTimerClock,
+  getTimerDisplaySeconds,
+  getTimerElapsedSeconds,
+  isFocusTimerCompleted,
+  loadFocusTimerState,
+  pauseFocusTimer,
+  resetFocusTimer,
+  saveFocusTimerState,
+  settleFocusTimer,
+  startFocusTimer,
+  switchFocusTimerMode,
+} from './core/focusTimer';
 import { loadLocalState, saveLocalState } from './services/githubSync';
 import {
   getCurrentAuthUser,
@@ -55,6 +74,7 @@ import { formatReadableDate, getTodayKey, shiftDateKey } from './utils/date';
 type NavSection = 'today' | 'focus' | 'insights';
 
 const APPEARANCE_KEY = 'yinkai_plan_appearance_v2';
+const DEFAULT_DOCUMENT_TITLE = 'Yinkai Plan · 余量计划与图书馆出征舱';
 
 function loadAppearance(): AppearanceMode {
   try {
@@ -92,7 +112,11 @@ export function App() {
 
   const [appearance, setAppearance] = useState<AppearanceMode>(() => loadAppearance());
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [activeTimerTaskId, setActiveTimerTaskId] = useState<string | null>(null);
+  const [timerState, setTimerState] = useState<FocusTimerState>(() => loadFocusTimerState());
+  const [timerNowMs, setTimerNowMs] = useState<number>(() => Date.now());
+  const [activeTimerTaskId, setActiveTimerTaskId] = useState<string | null>(
+    () => loadFocusTimerState().taskId
+  );
   const [toast, setToast] = useState<string | null>(null);
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => ({
@@ -111,6 +135,7 @@ export function App() {
 
   const isSyncingRef = useRef(false);
   const pushTimerRef = useRef<number | null>(null);
+  const lastSettledRunRef = useRef<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -140,6 +165,46 @@ export function App() {
   useEffect(() => {
     saveLocalState(planState);
   }, [planState]);
+
+  // 专注计时器状态持久化到本地，刷新页面、切换应用或浏览器休眠后均不会丢失进度
+  useEffect(() => {
+    saveFocusTimerState(timerState);
+  }, [timerState]);
+
+  // 同设备多标签页同步计时器状态
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== FOCUS_TIMER_STORAGE_KEY) return;
+      setTimerState(loadFocusTimerState());
+      setTimerNowMs(Date.now());
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
+  // 运行期间按真实墙钟刷新，切回标签页 / 窗口聚焦 / 恢复前台时立即校准
+  useEffect(() => {
+    if (!timerState.running) return;
+    const syncClock = () => setTimerNowMs(Date.now());
+    syncClock();
+
+    const intervalId = window.setInterval(syncClock, 250);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncClock();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', syncClock);
+    window.addEventListener('pageshow', syncClock);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', syncClock);
+      window.removeEventListener('pageshow', syncClock);
+    };
+  }, [timerState.running]);
 
   const runCloudSync = useCallback(
     async (
@@ -509,8 +574,9 @@ export function App() {
   };
 
   const handleRecordFocusMinutes = useCallback(
-    (taskId: string, minutes: number) => {
-      mutateDay(selectedDate, (day, now) => ({
+    (taskId: string, minutes: number, targetDateKey?: string, customToast?: string) => {
+      const dateKey = targetDateKey ?? selectedDate;
+      mutateDay(dateKey, (day, now) => ({
         ...day,
         tasks: day.tasks.map((t) =>
           t.id === taskId
@@ -518,10 +584,136 @@ export function App() {
             : t
         ),
       }));
-      showToast(`已累计 ${minutes} 分钟专注时长`);
+      showToast(customToast ?? `已累计 ${minutes} 分钟专注时长`);
     },
     [mutateDay, selectedDate, showToast]
   );
+
+  const defaultTimerTaskRef = useMemo<FocusTimerTaskRef | null>(() => {
+    const unfinished = activeTasks.filter((t) => !t.completed);
+    const task =
+      activeTasks.find((t) => t.id === activeTimerTaskId) ??
+      unfinished[0] ??
+      activeTasks[0] ??
+      null;
+    if (!task) return null;
+    return { id: task.id, title: task.title, dateKey: selectedDate };
+  }, [activeTasks, activeTimerTaskId, selectedDate]);
+
+  const timerDisplaySeconds = getTimerDisplaySeconds(timerState, timerNowMs);
+  const timerElapsedSeconds = getTimerElapsedSeconds(timerState, timerNowMs);
+  const timerHasProgress = timerState.running || timerElapsedSeconds > 0;
+  const timerClockLabel = formatTimerClock(timerDisplaySeconds);
+
+  // 倒计时自然走完（包含后台休眠或关闭网页后重开场景）：幂等自动结算入账
+  useEffect(() => {
+    if (!isFocusTimerCompleted(timerState, timerNowMs)) return;
+    if (
+      timerState.startedAtMs !== null &&
+      lastSettledRunRef.current === timerState.startedAtMs
+    ) {
+      return;
+    }
+    lastSettledRunRef.current = timerState.startedAtMs;
+
+    const settled = settleFocusTimer(timerState, timerNowMs, {
+      autoComplete: true,
+      fallbackTask: defaultTimerTaskRef,
+    });
+    setTimerState(settled.nextState);
+    if (settled.taskId) {
+      handleRecordFocusMinutes(
+        settled.taskId,
+        settled.settledMinutes,
+        settled.taskDateKey ?? selectedDate,
+        settled.nextState.lastCompletedMsg
+      );
+    } else {
+      showToast(settled.nextState.lastCompletedMsg);
+    }
+  }, [
+    timerState,
+    timerNowMs,
+    defaultTimerTaskRef,
+    handleRecordFocusMinutes,
+    selectedDate,
+    showToast,
+  ]);
+
+  // 计时进行中在浏览器标签页标题显示实时剩余/已用时间
+  useEffect(() => {
+    if (timerState.running) {
+      document.title = `${timerClockLabel} · 专注中 · Yinkai Plan`;
+    } else {
+      document.title = DEFAULT_DOCUMENT_TITLE;
+    }
+    return () => {
+      document.title = DEFAULT_DOCUMENT_TITLE;
+    };
+  }, [timerState.running, timerClockLabel]);
+
+  const handleSelectTimerTask = useCallback(
+    (taskId: string | null) => {
+      setActiveTimerTaskId(taskId);
+      const matched = taskId ? activeTasks.find((t) => t.id === taskId) ?? null : null;
+      setTimerState((prev) =>
+        bindFocusTimerTask(
+          prev,
+          matched ? { id: matched.id, title: matched.title, dateKey: selectedDate } : null
+        )
+      );
+    },
+    [activeTasks, selectedDate]
+  );
+
+  const handleChangeTimerMode = useCallback((nextMode: FocusTimerMode) => {
+    setTimerState((prev) => switchFocusTimerMode(prev, nextMode));
+    setTimerNowMs(Date.now());
+  }, []);
+
+  const handleToggleTimerRun = useCallback(() => {
+    const now = Date.now();
+    setTimerNowMs(now);
+    setTimerState((prev) => {
+      if (prev.running) {
+        return pauseFocusTimer(prev, now);
+      }
+      const existingTaskRef: FocusTimerTaskRef | null =
+        prev.accumulatedMs > 0 && prev.taskId && prev.taskDateKey
+          ? {
+              id: prev.taskId,
+              title: prev.taskTitle ?? '专注任务',
+              dateKey: prev.taskDateKey,
+            }
+          : null;
+      return startFocusTimer(prev, now, existingTaskRef ?? defaultTimerTaskRef);
+    });
+  }, [defaultTimerTaskRef]);
+
+  const handleSettleTimerNow = useCallback(() => {
+    const now = Date.now();
+    setTimerNowMs(now);
+    const settled = settleFocusTimer(timerState, now, {
+      autoComplete: false,
+      fallbackTask: defaultTimerTaskRef,
+    });
+    setTimerState(settled.nextState);
+    if (settled.taskId) {
+      handleRecordFocusMinutes(
+        settled.taskId,
+        settled.settledMinutes,
+        settled.taskDateKey ?? selectedDate,
+        settled.nextState.lastCompletedMsg
+      );
+    } else {
+      showToast(settled.nextState.lastCompletedMsg);
+    }
+  }, [timerState, defaultTimerTaskRef, handleRecordFocusMinutes, selectedDate, showToast]);
+
+  const handleResetTimer = useCallback(() => {
+    setTimerState((prev) => resetFocusTimer(prev));
+    setTimerNowMs(Date.now());
+  }, []);
 
   const handleUpdateReflection = (reflection: string, mood?: MoodTag) => {
     mutateDay(selectedDate, (day) => ({
@@ -590,7 +782,11 @@ export function App() {
       label: '图书馆与专注',
       shortLabel: '专注',
       icon: Library,
-      badge: currentDay.checkIn ? LOCATION_META[currentDay.checkIn.location].shortLabel : '未打卡',
+      badge: timerState.running
+        ? timerClockLabel
+        : currentDay.checkIn
+          ? LOCATION_META[currentDay.checkIn.location].shortLabel
+          : '未打卡',
     },
     {
       id: 'insights',
@@ -719,6 +915,26 @@ export function App() {
           </div>
 
           <div className="toolbar-trailing">
+            {timerHasProgress && section !== 'focus' && (
+              <button
+                type="button"
+                className={`timer-toolbar-pill ${timerState.running ? 'running' : 'paused'}`}
+                onClick={() => setSection('focus')}
+                title={
+                  timerState.running
+                    ? `正在专注「${timerState.taskTitle ?? '当前任务'}」，点击返回专注节奏舱`
+                    : '专注已暂停（进度已保留），点击返回继续'
+                }
+              >
+                {timerState.running ? (
+                  <span className="timer-live-dot" aria-hidden="true" />
+                ) : (
+                  <Pause size={12} aria-hidden="true" />
+                )}
+                <span>{timerClockLabel}</span>
+              </button>
+            )}
+
             <button
               type="button"
               className="sync-toolbar-btn"
@@ -805,7 +1021,12 @@ export function App() {
                 onPostponeTask={handlePostponeTask}
                 onDeleteTask={handleDeleteTask}
                 onStartFocusTask={(id) => {
-                  setActiveTimerTaskId(id);
+                  if (timerState.running && timerState.taskId && timerState.taskId !== id) {
+                    setSection('focus');
+                    showToast('当前已有专注计时进行中，可先暂停或入账后再切换任务');
+                    return;
+                  }
+                  handleSelectTimerTask(id);
                   setSection('focus');
                   showToast('已定位到专注节奏舱，点击开始专注即可');
                 }}
@@ -836,9 +1057,15 @@ export function App() {
 
                 <FocusTimerCard
                   tasks={activeTasks}
+                  selectedDate={selectedDate}
                   selectedTaskId={activeTimerTaskId}
-                  onSelectTask={setActiveTimerTaskId}
-                  onRecordFocusMinutes={handleRecordFocusMinutes}
+                  timerState={timerState}
+                  nowMs={timerNowMs}
+                  onSelectTask={handleSelectTimerTask}
+                  onChangeMode={handleChangeTimerMode}
+                  onToggleRun={handleToggleTimerRun}
+                  onSettleNow={handleSettleTimerNow}
+                  onReset={handleResetTimer}
                 />
               </div>
             </>

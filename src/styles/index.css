@@ -567,6 +567,57 @@ button {
   background: var(--fill);
 }
 
+.timer-toolbar-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 0;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-text);
+  font-size: var(--text-footnote);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition: background var(--dur-fast) ease;
+}
+
+.timer-toolbar-pill:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.timer-toolbar-pill.paused {
+  background: var(--fill-2);
+  color: var(--label-2);
+}
+
+.timer-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: timer-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes timer-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timer-live-dot {
+    animation: none;
+  }
+}
+
 .sync-dot {
   width: 8px;
   height: 8px;
