@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   Calendar,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  CloudOff,
-  LogIn,
-  Moon,
+  Library,
+  MapPin,
+  PanelLeft,
   RefreshCw,
   Settings,
-  Sun,
 } from 'lucide-react';
 import { BrandMark } from './components/BrandMark';
 import { CapacityBar } from './components/CapacityBar';
-import { CloudSyncModal } from './components/CloudSyncModal';
+import { AppearanceMode, CloudSyncModal } from './components/CloudSyncModal';
 import { FocusTimerCard } from './components/FocusTimerCard';
 import { GamificationCard } from './components/GamificationCard';
 import { HeatmapAndBadges } from './components/HeatmapAndBadges';
@@ -24,14 +25,10 @@ import {
   calculateGamificationStats,
   createEmptyDay,
   getActiveTasks,
+  LOCATION_META,
   mergePlanState,
 } from './core/engine';
-import {
-  loadLocalState,
-  loadThemePreference,
-  saveLocalState,
-  saveThemePreference,
-} from './services/githubSync';
+import { loadLocalState, saveLocalState } from './services/githubSync';
 import {
   getCurrentAuthUser,
   isSupabaseConfigured,
@@ -55,6 +52,20 @@ import {
 } from './types/plan';
 import { formatReadableDate, getTodayKey, shiftDateKey } from './utils/date';
 
+type NavSection = 'today' | 'focus' | 'insights';
+
+const APPEARANCE_KEY = 'yinkai_plan_appearance_v2';
+
+function loadAppearance(): AppearanceMode {
+  try {
+    const v = localStorage.getItem(APPEARANCE_KEY);
+    if (v === 'light' || v === 'dark' || v === 'system') return v;
+  } catch {
+    // ignore
+  }
+  return 'system';
+}
+
 function createTaskId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -66,6 +77,8 @@ export function App() {
   const todayKey = getTodayKey();
   const initialResolved = useMemo(() => resolveSupabaseConfig(), []);
 
+  const [section, setSection] = useState<NavSection>('today');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [planState, setPlanState] = useState<PlanState>(() => loadLocalState());
   const [supabaseConfig, setSupabaseConfig] = useState<SupabaseProjectConfig>(
@@ -77,16 +90,14 @@ export function App() {
   const [authUser, setAuthUser] = useState<AuthUserSummary | null>(null);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
 
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => loadThemePreference());
+  const [appearance, setAppearance] = useState<AppearanceMode>(() => loadAppearance());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [activeTimerTaskId, setActiveTimerTaskId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => ({
     phase: isSupabaseConfigured(initialResolved.config) ? 'signed_out' : 'unconfigured',
-    message: isSupabaseConfigured(initialResolved.config)
-      ? '登录云端同步'
-      : '连接 Supabase 云同步',
+    message: isSupabaseConfigured(initialResolved.config) ? '登录同步' : '连接云同步',
   }));
 
   const latestStateRef = useRef<PlanState>(planState);
@@ -95,6 +106,10 @@ export function App() {
   const authUserRef = useRef<AuthUserSummary | null>(authUser);
   authUserRef.current = authUser;
 
+  const realtimeConnectedRef = useRef(realtimeConnected);
+  realtimeConnectedRef.current = realtimeConnected;
+
+  const isSyncingRef = useRef(false);
   const pushTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -107,63 +122,74 @@ export function App() {
     return () => window.clearTimeout(id);
   }, [toast]);
 
-  // 同步深浅色主题到 DOM 根属性
+  // 遵循 dark-mode.md：默认跟随系统外观，仅用户手动选择浅色/深色时覆写 data-theme
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    saveThemePreference(theme);
-  }, [theme]);
+    if (appearance === 'system') {
+      document.documentElement.removeAttribute('data-theme');
+    } else {
+      document.documentElement.setAttribute('data-theme', appearance);
+    }
+    try {
+      localStorage.setItem(APPEARANCE_KEY, appearance);
+    } catch {
+      // ignore
+    }
+  }, [appearance]);
 
-  // 任何状态变更即时写入本地 localStorage，保障断网可用
+  // Local-First：任何改动即时持久化本地
   useEffect(() => {
     saveLocalState(planState);
   }, [planState]);
 
-  /**
-   * 与 Supabase 执行一次完整的拉取 + 确定性合并 + 必要时回写
-   */
   const runCloudSync = useCallback(
     async (
       overrideUser?: AuthUserSummary | null,
-      overrideConfig?: SupabaseProjectConfig
+      overrideConfig?: SupabaseProjectConfig,
+      options?: { showSpinner?: boolean }
     ) => {
       const cfg = overrideConfig ?? supabaseConfig;
       const user = overrideUser !== undefined ? overrideUser : authUserRef.current;
 
       if (!isSupabaseConfigured(cfg)) {
-        setSyncStatus({ phase: 'unconfigured', message: '连接 Supabase 云同步' });
+        setSyncStatus({ phase: 'unconfigured', message: '连接云同步' });
         return;
       }
       if (!user) {
-        setSyncStatus({ phase: 'signed_out', message: '登录云端同步' });
+        setSyncStatus({ phase: 'signed_out', message: '登录同步' });
         return;
       }
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        setSyncStatus({ phase: 'offline', message: '离线暂存本地' });
+        setSyncStatus({ phase: 'offline', message: '离线暂存' });
         return;
       }
+      if (isSyncingRef.current) return;
 
-      setSyncStatus((prev) => ({ ...prev, phase: 'syncing', message: '云端同步中...' }));
+      isSyncingRef.current = true;
+      if (options?.showSpinner) {
+        setSyncStatus((prev) => ({ ...prev, phase: 'syncing', message: '同步中...' }));
+      }
       try {
         const res = await syncPlanWithSupabase(cfg, user.id, latestStateRef.current);
-        setPlanState(res.state);
+        if (JSON.stringify(res.state) !== JSON.stringify(latestStateRef.current)) {
+          setPlanState(res.state);
+        }
         setSyncStatus({
-          phase: realtimeConnected ? 'realtime' : 'synced',
+          phase: realtimeConnectedRef.current ? 'realtime' : 'synced',
           message: `已同步 · ${new Date().toTimeString().slice(0, 5)}`,
           lastSyncedAt: new Date().toISOString(),
         });
       } catch (err) {
         setSyncStatus({
           phase: 'error',
-          message: err instanceof Error ? err.message : '云端同步失败',
+          message: err instanceof Error ? err.message : '同步失败',
         });
+      } finally {
+        isSyncingRef.current = false;
       }
     },
-    [supabaseConfig, realtimeConnected]
+    [supabaseConfig]
   );
 
-  /**
-   * 防抖自动推送到 Supabase（约 800ms），兼顾实时性与请求节流
-   */
   const scheduleCloudPush = useCallback(() => {
     const user = authUserRef.current;
     if (!isSupabaseConfigured(supabaseConfig) || !user) return;
@@ -174,52 +200,56 @@ export function App() {
 
     pushTimerRef.current = window.setTimeout(async () => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        setSyncStatus({ phase: 'offline', message: '离线已暂存本地' });
+        setSyncStatus({ phase: 'offline', message: '离线暂存' });
         return;
       }
-      setSyncStatus((prev) => ({ ...prev, phase: 'syncing', message: '正在保存...' }));
+      if (isSyncingRef.current) return;
+
+      isSyncingRef.current = true;
       try {
         await pushPlanToSupabase(supabaseConfig, user.id, latestStateRef.current);
         setSyncStatus({
-          phase: realtimeConnected ? 'realtime' : 'synced',
+          phase: realtimeConnectedRef.current ? 'realtime' : 'synced',
           message: `已同步 · ${new Date().toTimeString().slice(0, 5)}`,
           lastSyncedAt: new Date().toISOString(),
         });
       } catch (err) {
         setSyncStatus({
           phase: 'error',
-          message: err instanceof Error ? err.message : '云端保存失败，点击重试',
+          message: err instanceof Error ? err.message : '云端保存失败',
         });
+      } finally {
+        isSyncingRef.current = false;
       }
-    }, 800);
-  }, [supabaseConfig, realtimeConnected]);
+    }, 900);
+  }, [supabaseConfig]);
 
-  // 1. 初始化恢复 Supabase 会话并监听账号登录/退出事件
+  // 1. 仅随 Supabase 配置变更初始化一次会话监听（避免 authUser 对象引用变动造成重连循环）
   useEffect(() => {
     if (!isSupabaseConfigured(supabaseConfig)) {
       setAuthUser(null);
       setRealtimeConnected(false);
-      setSyncStatus({ phase: 'unconfigured', message: '连接 Supabase 云同步' });
+      setSyncStatus({ phase: 'unconfigured', message: '连接云同步' });
       return;
     }
 
     let active = true;
     void getCurrentAuthUser(supabaseConfig).then((u) => {
       if (!active) return;
-      setAuthUser(u);
+      setAuthUser((prev) => (prev?.id === u?.id && prev?.email === u?.email ? prev : u));
       if (u) {
-        void runCloudSync(u, supabaseConfig);
+        void runCloudSync(u, supabaseConfig, { showSpinner: false });
       } else {
-        setSyncStatus({ phase: 'signed_out', message: '登录云端同步' });
+        setSyncStatus({ phase: 'signed_out', message: '登录同步' });
       }
     });
 
     const unsubscribeAuth = subscribeAuthState(supabaseConfig, (u) => {
       if (!active) return;
-      setAuthUser(u);
+      setAuthUser((prev) => (prev?.id === u?.id && prev?.email === u?.email ? prev : u));
       if (!u) {
         setRealtimeConnected(false);
-        setSyncStatus({ phase: 'signed_out', message: '登录云端同步' });
+        setSyncStatus({ phase: 'signed_out', message: '登录同步' });
       }
     });
 
@@ -229,23 +259,24 @@ export function App() {
     };
   }, [supabaseConfig, runCloudSync]);
 
-  // 2. 登录后建立 WebSocket Realtime 通道，另一台设备一改动立刻毫秒级同步合并
+  // 2. 按稳定的 authUser.id 建立 Realtime 通道，杜绝反复断连重连
+  const authUserId = authUser?.id ?? null;
   useEffect(() => {
-    if (!isSupabaseConfigured(supabaseConfig) || !authUser) {
+    if (!isSupabaseConfigured(supabaseConfig) || !authUserId) {
       setRealtimeConnected(false);
       return;
     }
 
     const unsubscribeRealtime = subscribeSupabaseRealtime(
       supabaseConfig,
-      authUser.id,
+      authUserId,
       (incomingRemote) => {
         const merged = mergePlanState(latestStateRef.current, incomingRemote);
         if (JSON.stringify(merged) !== JSON.stringify(latestStateRef.current)) {
           setPlanState(merged);
           setSyncStatus({
             phase: 'realtime',
-            message: `实时已同步 · ${new Date().toTimeString().slice(0, 5)}`,
+            message: `已同步 · ${new Date().toTimeString().slice(0, 5)}`,
             lastSyncedAt: new Date().toISOString(),
           });
         }
@@ -254,9 +285,9 @@ export function App() {
         setRealtimeConnected(connected);
         if (connected) {
           setSyncStatus((prev) =>
-            prev.phase === 'error' || prev.phase === 'syncing'
+            prev.phase === 'error' || prev.phase === 'syncing' || prev.phase === 'synced'
               ? prev
-              : { ...prev, phase: 'realtime', message: '实时云同步已就绪' }
+              : { ...prev, phase: 'realtime', message: '已同步 · 实时就绪' }
           );
         }
       }
@@ -265,18 +296,18 @@ export function App() {
     return () => {
       unsubscribeRealtime();
     };
-  }, [supabaseConfig, authUser]);
+  }, [supabaseConfig, authUserId]);
 
-  // 3. 切回浏览器标签页或网络恢复时自动校对一次双向合并
+  // 3. 切回标签页或重连网络时静默双向同步一次（不闪转圈）
   useEffect(() => {
     const handleResume = () => {
       if (document.visibilityState === 'visible' && authUserRef.current) {
-        void runCloudSync();
+        void runCloudSync(undefined, undefined, { showSpinner: false });
       }
     };
     const handleOnline = () => {
       if (authUserRef.current) {
-        void runCloudSync();
+        void runCloudSync(undefined, undefined, { showSpinner: false });
       }
     };
     document.addEventListener('visibilitychange', handleResume);
@@ -287,9 +318,6 @@ export function App() {
     };
   }, [runCloudSync]);
 
-  /**
-   * 统一状态变更入口：先即时更新本地，再触发防抖云端同步
-   */
   const mutateDay = useCallback(
     (dateKey: string, updater: (day: DayRecord, now: string) => DayRecord) => {
       const now = new Date().toISOString();
@@ -330,7 +358,6 @@ export function App() {
     [planState, todayKey]
   );
 
-  // 检查昨天是否有未完成任务（仅查看今天时提示）
   const yesterdayKey = shiftDateKey(todayKey, -1);
   const yesterdayUnfinished = useMemo(() => {
     if (selectedDate !== todayKey) return [];
@@ -379,9 +406,9 @@ export function App() {
         (t) => t.tier === 'core' && t.id !== taskId && !t.completed
       ).length;
       if (target.tier === 'core' && otherCoreUnfinished === 0) {
-        showToast('今日核心底线全部守住！成功防止破窗 +30 XP');
+        showToast('今日核心底线已全部守住，成功防止破窗 +30 XP');
       } else {
-        showToast(target.tier === 'core' ? '核心任务完成 +25 XP' : '弹性加分达成 +15 XP');
+        showToast(target.tier === 'core' ? '核心任务完成 +25 XP' : '弹性加分完成 +15 XP');
       }
     }
   };
@@ -395,7 +422,7 @@ export function App() {
           : t
       ),
     }));
-    showToast('已调整任务层级以优化今日余量');
+    showToast('已调整任务层级');
   };
 
   const handlePostponeTask = (taskId: string) => {
@@ -439,7 +466,7 @@ export function App() {
       };
     });
     scheduleCloudPush();
-    showToast(`已将「${task.title}」顺延至明天，守住今日余量`);
+    showToast(`已将「${task.title}」顺延至明天`);
   };
 
   const handleDeleteTask = (taskId: string) => {
@@ -466,7 +493,7 @@ export function App() {
       }));
       return { ...day, tasks: [...day.tasks, ...carried] };
     });
-    showToast(`已将昨日 ${yesterdayUnfinished.length} 项任务平滑带入今日`);
+    showToast(`已将昨日 ${yesterdayUnfinished.length} 项任务带入今日`);
   };
 
   const handleSaveCheckIn = (checkIn: LocationCheckIn) => {
@@ -476,7 +503,7 @@ export function App() {
     }));
     showToast(
       checkIn.location === 'library'
-        ? '图书馆出征通行证已激活，开启高效专注'
+        ? '图书馆出征打卡成功，开启专注状态'
         : '今日专注阵地已更新'
     );
   };
@@ -518,14 +545,16 @@ export function App() {
   };
 
   const handleAuthSuccess = async (signedInUser: AuthUserSummary) => {
-    setAuthUser(signedInUser);
-    await runCloudSync(signedInUser, supabaseConfig);
+    setAuthUser((prev) =>
+      prev?.id === signedInUser.id && prev?.email === signedInUser.email ? prev : signedInUser
+    );
+    await runCloudSync(signedInUser, supabaseConfig, { showSpinner: true });
   };
 
   const handleSignedOut = () => {
     setAuthUser(null);
     setRealtimeConnected(false);
-    setSyncStatus({ phase: 'signed_out', message: '登录云端同步' });
+    setSyncStatus({ phase: 'signed_out', message: '登录同步' });
   };
 
   const handleImportStateJson = (imported: PlanState) => {
@@ -542,150 +571,324 @@ export function App() {
     showToast('已载入示例计划与图书馆热力图数据');
   };
 
+  const navItems: {
+    id: NavSection;
+    label: string;
+    shortLabel: string;
+    icon: typeof CheckCircle2;
+    badge?: string;
+  }[] = [
+    {
+      id: 'today',
+      label: '今日计划',
+      shortLabel: '计划',
+      icon: CheckCircle2,
+      badge: `${capacitySummary.coreCompleted}/${capacitySummary.coreTotal}`,
+    },
+    {
+      id: 'focus',
+      label: '图书馆与专注',
+      shortLabel: '专注',
+      icon: Library,
+      badge: currentDay.checkIn ? LOCATION_META[currentDay.checkIn.location].shortLabel : '未打卡',
+    },
+    {
+      id: 'insights',
+      label: '节奏足迹',
+      shortLabel: '足迹',
+      icon: BarChart3,
+      badge: `${gamificationStats.currentStreak}天`,
+    },
+  ];
+
+  const syncDotClass =
+    syncStatus.phase === 'synced' || syncStatus.phase === 'realtime'
+      ? 'ok'
+      : syncStatus.phase === 'error'
+        ? 'err'
+        : syncStatus.phase === 'offline' || syncStatus.phase === 'syncing'
+          ? 'warn'
+          : '';
+
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark">
-            <BrandMark size={36} />
-          </div>
+    <div className={`app-root ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+      {/* 宽屏左侧 260px Liquid Glass Sidebar（sidebars.md） */}
+      <aside className="app-sidebar glass" aria-label="主导航侧栏">
+        <div className="sidebar-brand">
+          <BrandMark size={32} />
           <div>
-            <h1 className="brand-title">Yinkai Plan</h1>
-            <p className="brand-subtitle">余量节奏 · 防破窗 · 与人群同行</p>
+            <div className="sidebar-brand-name">Yinkai Plan</div>
+            <div className="sidebar-brand-sub">余量节奏与图书馆出征</div>
           </div>
         </div>
 
-        <div className="date-nav" aria-label="日期切换">
-          <button
-            type="button"
-            className="date-nav-btn"
-            onClick={() => setSelectedDate((d) => shiftDateKey(d, -1))}
-            title="前一天"
-          >
-            <ChevronLeft size={16} strokeWidth={1.8} />
-          </button>
-          <button
-            type="button"
-            className="date-label-btn"
-            onClick={() => setSelectedDate(todayKey)}
-            title="点击回到今天"
-          >
-            <Calendar size={14} strokeWidth={1.8} style={{ color: 'var(--terracotta)' }} />
-            {formatReadableDate(selectedDate, todayKey)}
-          </button>
-          <button
-            type="button"
-            className="date-nav-btn"
-            onClick={() => setSelectedDate((d) => shiftDateKey(d, 1))}
-            title="后一天"
-          >
-            <ChevronRight size={16} strokeWidth={1.8} />
-          </button>
-        </div>
+        <nav className="sidebar-nav" aria-label="视图切换">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className="sidebar-row"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => setSection(item.id)}
+              >
+                <span className="sidebar-row-left">
+                  <Icon
+                    size={18}
+                    strokeWidth={1.9}
+                    style={{ color: active ? 'var(--accent-text)' : 'var(--accent)' }}
+                  />
+                  <span>{item.label}</span>
+                </span>
+                {item.badge && <span className="sidebar-row-count">{item.badge}</span>}
+              </button>
+            );
+          })}
+        </nav>
 
-        <div className="topbar-actions">
-          <button
-            type="button"
-            className={`sync-pill ${syncStatus.phase}`}
-            onClick={() => {
-              if (authUser && isSupabaseConfigured(supabaseConfig)) {
-                void runCloudSync();
-              } else {
-                setSettingsOpen(true);
+        <div className="sidebar-section-label">今日摘要</div>
+        <div className="sidebar-summary-group">
+          <div className="sidebar-stat-line">
+            <span>防破窗连胜</span>
+            <strong>{gamificationStats.currentStreak} 天</strong>
+          </div>
+          <div className="sidebar-stat-line">
+            <span>可用护盾</span>
+            <strong>{gamificationStats.shieldsAvailable} / 2</strong>
+          </div>
+          <div className="sidebar-stat-line">
+            <span>近 30 天外出</span>
+            <strong>{gamificationStats.recent30PublicDays} 天</strong>
+          </div>
+          <div className="sidebar-stat-line">
+            <span>当前等级</span>
+            <strong>Lv.{gamificationStats.level}</strong>
+          </div>
+        </div>
+      </aside>
+
+      {/* 右侧主内容区 */}
+      <div className="app-main">
+        {/* 顶部 52px Liquid Glass 工具栏（toolbars.md） */}
+        <header className="app-toolbar glass">
+          <div className="toolbar-leading">
+            <button
+              type="button"
+              className="toolbar-icon-btn sidebar-toggle-btn"
+              onClick={() => setSidebarCollapsed((c) => !c)}
+              aria-label={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}
+              title={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}
+            >
+              <PanelLeft size={18} />
+            </button>
+
+            <span className="toolbar-title-mobile">
+              <BrandMark size={26} />
+              Yinkai Plan
+            </span>
+
+            <div className="date-control" role="group" aria-label="切换日期">
+              <button
+                type="button"
+                className="date-arrow-btn"
+                onClick={() => setSelectedDate((d) => shiftDateKey(d, -1))}
+                aria-label="前一天"
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <button
+                type="button"
+                className="date-current-btn"
+                onClick={() => setSelectedDate(todayKey)}
+                title="点击回到今天"
+              >
+                <Calendar size={14} style={{ color: 'var(--accent-text)' }} />
+                {formatReadableDate(selectedDate, todayKey)}
+              </button>
+              <button
+                type="button"
+                className="date-arrow-btn"
+                onClick={() => setSelectedDate((d) => shiftDateKey(d, 1))}
+                aria-label="后一天"
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          </div>
+
+          <div className="toolbar-trailing">
+            <button
+              type="button"
+              className="sync-toolbar-btn"
+              onClick={() => {
+                if (authUser && isSupabaseConfigured(supabaseConfig)) {
+                  void runCloudSync(undefined, undefined, { showSpinner: true });
+                } else {
+                  setSettingsOpen(true);
+                }
+              }}
+              title={
+                authUser
+                  ? `已登录 ${authUser.email}，点击立即双向同步`
+                  : '登录 Supabase 账号开启多端实时同步'
               }
-            }}
-            title={
-              authUser
-                ? `已登录 ${authUser.email}，点击立刻双向同步`
-                : '登录 Supabase 云账号实现多端毫秒级实时同步'
-            }
-          >
-            {syncStatus.phase === 'syncing' ? (
-              <RefreshCw size={13} className="spin" />
-            ) : syncStatus.phase === 'offline' || syncStatus.phase === 'unconfigured' ? (
-              <CloudOff size={13} strokeWidth={1.8} />
-            ) : syncStatus.phase === 'signed_out' ? (
-              <LogIn size={13} strokeWidth={1.8} />
-            ) : (
-              <span className="status-dot" aria-hidden="true" />
-            )}
-            <span>{syncStatus.message}</span>
-          </button>
+            >
+              {syncStatus.phase === 'syncing' ? (
+                <RefreshCw size={13} className="spin" />
+              ) : (
+                <span className={`sync-dot ${syncDotClass}`} aria-hidden="true" />
+              )}
+              <span>{syncStatus.message}</span>
+            </button>
 
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => setSettingsOpen(true)}
-            title="云端账号登录、Supabase 配置与数据备份"
-            aria-label="打开同步设置"
-          >
-            <Settings size={15} strokeWidth={1.8} />
-          </button>
+            <button
+              type="button"
+              className="toolbar-icon-btn"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="打开同步设置"
+              title="云端同步、外观与备份设置"
+            >
+              <Settings size={18} />
+            </button>
+          </div>
+        </header>
 
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-            title={theme === 'light' ? '切换到深炭护眼模式' : '切换到暖纸浅色模式'}
-            aria-label="切换主题"
-          >
-            {theme === 'light' ? <Moon size={15} strokeWidth={1.8} /> : <Sun size={15} strokeWidth={1.8} />}
-          </button>
-        </div>
-      </header>
+        <main className="screen-content">
+          {section === 'today' && (
+            <>
+              <div className="page-header">
+                <div>
+                  <h1 className="page-title">今日计划</h1>
+                  <p className="page-subtitle">
+                    适度紧迫感 · 保留 20% 安全余量 · 守住核心底线不破窗
+                  </p>
+                </div>
 
-      <main className="main-grid">
-        <div className="column-stack">
-          <CapacityBar
-            summary={capacitySummary}
-            bufferRatio={planState.settings.bufferRatio}
-            onChangeBudget={handleChangeBudget}
-          />
+                <button
+                  type="button"
+                  className="venue-quick-pill"
+                  onClick={() => setSection('focus')}
+                >
+                  <MapPin
+                    size={15}
+                    style={{
+                      color: currentDay.checkIn ? 'var(--green)' : 'var(--accent)',
+                    }}
+                  />
+                  <span>
+                    {currentDay.checkIn
+                      ? `${LOCATION_META[currentDay.checkIn.location].shortLabel}${
+                          currentDay.checkIn.placeLabel ? ` · ${currentDay.checkIn.placeLabel}` : ''
+                        }`
+                      : '去图书馆打卡专注'}
+                  </span>
+                </button>
+              </div>
 
-          <TaskBoard
-            tasks={activeTasks}
-            yesterdayUnfinishedCount={yesterdayUnfinished.length}
-            activeTimerTaskId={activeTimerTaskId}
-            reflection={currentDay.reflection ?? ''}
-            mood={currentDay.mood}
-            onAddTask={handleAddTask}
-            onToggleTask={handleToggleTask}
-            onSwitchTier={handleSwitchTier}
-            onPostponeTask={handlePostponeTask}
-            onDeleteTask={handleDeleteTask}
-            onStartFocusTask={(id) => {
-              setActiveTimerTaskId(id);
-              showToast('已绑定到右侧专注节奏舱，点击开始专注即可');
-            }}
-            onCarryOverYesterday={handleCarryOverYesterday}
-            onUpdateReflection={handleUpdateReflection}
-          />
-        </div>
+              <CapacityBar
+                summary={capacitySummary}
+                bufferRatio={planState.settings.bufferRatio}
+                onChangeBudget={handleChangeBudget}
+              />
 
-        <aside className="column-stack">
-          <LocationCheckInCard
-            checkIn={currentDay.checkIn}
-            recent30PublicDays={gamificationStats.recent30PublicDays}
-            totalLibraryDays={gamificationStats.libraryDays}
-            onSaveCheckIn={handleSaveCheckIn}
-          />
+              <TaskBoard
+                tasks={activeTasks}
+                yesterdayUnfinishedCount={yesterdayUnfinished.length}
+                activeTimerTaskId={activeTimerTaskId}
+                reflection={currentDay.reflection ?? ''}
+                mood={currentDay.mood}
+                onAddTask={handleAddTask}
+                onToggleTask={handleToggleTask}
+                onSwitchTier={handleSwitchTier}
+                onPostponeTask={handlePostponeTask}
+                onDeleteTask={handleDeleteTask}
+                onStartFocusTask={(id) => {
+                  setActiveTimerTaskId(id);
+                  setSection('focus');
+                  showToast('已定位到专注节奏舱，点击开始专注即可');
+                }}
+                onCarryOverYesterday={handleCarryOverYesterday}
+                onUpdateReflection={handleUpdateReflection}
+              />
+            </>
+          )}
 
-          <FocusTimerCard
-            tasks={activeTasks}
-            selectedTaskId={activeTimerTaskId}
-            onSelectTask={setActiveTimerTaskId}
-            onRecordFocusMinutes={handleRecordFocusMinutes}
-          />
+          {section === 'focus' && (
+            <>
+              <div className="page-header">
+                <div>
+                  <h1 className="page-title">图书馆与专注</h1>
+                  <p className="page-subtitle">
+                    走进人多的学习场，把出门打卡变成今天第一个正向胜利
+                  </p>
+                </div>
+              </div>
 
-          <GamificationCard stats={gamificationStats} />
-        </aside>
-      </main>
+              <div className="two-col-grid">
+                <LocationCheckInCard
+                  checkIn={currentDay.checkIn}
+                  recent30PublicDays={gamificationStats.recent30PublicDays}
+                  totalLibraryDays={gamificationStats.libraryDays}
+                  onSaveCheckIn={handleSaveCheckIn}
+                />
 
-      <HeatmapAndBadges
-        stats={gamificationStats}
-        selectedDate={selectedDate}
-        onSelectDate={(dk) => setSelectedDate(dk)}
-      />
+                <FocusTimerCard
+                  tasks={activeTasks}
+                  selectedTaskId={activeTimerTaskId}
+                  onSelectTask={setActiveTimerTaskId}
+                  onRecordFocusMinutes={handleRecordFocusMinutes}
+                />
+              </div>
+            </>
+          )}
+
+          {section === 'insights' && (
+            <>
+              <div className="page-header">
+                <div>
+                  <h1 className="page-title">节奏足迹</h1>
+                  <p className="page-subtitle">
+                    追踪防破窗连胜、护盾储量与 16 周图书馆出勤习惯
+                  </p>
+                </div>
+              </div>
+
+              <GamificationCard stats={gamificationStats} />
+
+              <HeatmapAndBadges
+                stats={gamificationStats}
+                selectedDate={selectedDate}
+                onSelectDate={(dk) => {
+                  setSelectedDate(dk);
+                  setSection('today');
+                }}
+              />
+            </>
+          )}
+        </main>
+      </div>
+
+      {/* 窄屏 (< 900px) 底部悬浮 Liquid Glass Tab Bar（tab-bars.md） */}
+      <nav className="app-tabbar glass" aria-label="底部导航栏">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = section === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className="tab-btn"
+              aria-current={active ? 'page' : undefined}
+              onClick={() => setSection(item.id)}
+            >
+              <Icon size={20} strokeWidth={active ? 2.2 : 1.8} />
+              <span>{item.shortLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
 
       <CloudSyncModal
         open={settingsOpen}
@@ -693,12 +896,14 @@ export function App() {
         configSource={configSource}
         user={authUser}
         realtimeConnected={realtimeConnected}
+        appearance={appearance}
         state={planState}
         onClose={() => setSettingsOpen(false)}
+        onChangeAppearance={setAppearance}
         onSaveConfig={handleSaveSupabaseConfig}
         onAuthSuccess={handleAuthSuccess}
         onSignedOut={handleSignedOut}
-        onManualSync={() => runCloudSync()}
+        onManualSync={() => runCloudSync(undefined, undefined, { showSpinner: true })}
         onImportStateJson={handleImportStateJson}
         onLoadDemoData={handleLoadDemoData}
       />

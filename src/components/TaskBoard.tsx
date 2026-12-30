@@ -4,10 +4,8 @@ import {
   CalendarArrowUp,
   Check,
   Clock,
-  Flame,
   Play,
   Plus,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { MoodTag, TaskItem, TaskTier } from '../types/plan';
@@ -39,7 +37,9 @@ interface TaskBoardProps {
 }
 
 /**
- * 每日行动清单（借鉴 Things 3 × Apple Reminders 的克制留白与清晰分层）
+ * Apple Reminders 风格 Inset Grouped 每日行动清单：
+ * - 视图内仅保留 1 个 Prominent 主按钮（加入计划），遵循 buttons.md
+ * - 列表行最小高度 52px，行间 0.5px 缩进分隔线，所有操作触控可达
  */
 export function TaskBoard({
   tasks,
@@ -71,78 +71,84 @@ export function TaskBoard({
     setTitle('');
   };
 
-  const renderTaskCard = (task: TaskItem) => {
+  const renderTaskRow = (task: TaskItem) => {
     const isFocusing = activeTimerTaskId === task.id;
     return (
       <div
         key={task.id}
-        className={`task-item ${task.completed ? 'completed' : ''} ${
+        className={`grouped-row ${task.completed ? 'completed' : ''} ${
           isFocusing ? 'active-focus' : ''
         }`}
       >
         <button
           type="button"
-          className={`task-check ${task.tier} ${task.completed ? 'checked' : ''}`}
+          className="check-hit"
           onClick={() => onToggleTask(task.id)}
-          aria-label={task.completed ? '取消完成' : '标记完成'}
+          aria-label={task.completed ? `取消完成「${task.title}」` : `完成「${task.title}」`}
         >
-          {task.completed && <Check size={12} strokeWidth={3} />}
+          <span className={`check-circle ${task.tier} ${task.completed ? 'checked' : ''}`}>
+            {task.completed && <Check size={13} strokeWidth={3} />}
+          </span>
         </button>
 
         <div className="task-body">
           <div className="task-title">{task.title}</div>
           <div className="task-meta">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <Clock size={11} />
-              {formatMinutes(task.estimateMinutes)}
+              <Clock size={12} />
+              预计 {formatMinutes(task.estimateMinutes)}
             </span>
             {task.focusedMinutes > 0 && (
-              <span style={{ color: 'var(--sage)', fontWeight: 500 }}>
+              <span style={{ color: 'var(--green-text)', fontWeight: 600 }}>
                 已专注 {formatMinutes(task.focusedMinutes)}
               </span>
             )}
             {isFocusing && (
-              <span style={{ color: 'var(--terracotta)', fontWeight: 600 }}>· 专注中</span>
+              <span style={{ color: 'var(--accent-text)', fontWeight: 600 }}>专注中</span>
             )}
           </div>
         </div>
 
-        <div className="task-actions">
+        <div className="row-actions">
           {!task.completed && (
             <button
               type="button"
-              className="mini-action"
+              className="row-icon-btn"
               onClick={() => onStartFocusTask(task.id)}
-              title="对此任务开启专注计时"
+              title="前往专注节奏舱开始计时"
+              aria-label={`专注「${task.title}」`}
             >
-              <Play size={14} />
+              <Play size={15} />
             </button>
           )}
           <button
             type="button"
-            className="mini-action"
+            className="row-icon-btn"
             onClick={() => onSwitchTier(task.id)}
             title={task.tier === 'core' ? '降级为弹性加分项' : '提升为核心必做'}
+            aria-label={task.tier === 'core' ? '降级为弹性加分项' : '提升为核心必做'}
           >
-            <ArrowDownUp size={14} />
+            <ArrowDownUp size={15} />
           </button>
           {!task.completed && (
             <button
               type="button"
-              className="mini-action"
+              className="row-icon-btn"
               onClick={() => onPostponeTask(task.id)}
-              title="顺延到明天（保持今日余量）"
+              title="顺延到明天"
+              aria-label={`将「${task.title}」顺延到明天`}
             >
-              <CalendarArrowUp size={14} />
+              <CalendarArrowUp size={15} />
             </button>
           )}
           <button
             type="button"
-            className="mini-action danger"
+            className="row-icon-btn danger"
             onClick={() => onDeleteTask(task.id)}
             title="删除任务"
+            aria-label={`删除「${task.title}」`}
           >
-            <Trash2 size={14} />
+            <Trash2 size={15} />
           </button>
         </div>
       </div>
@@ -150,77 +156,72 @@ export function TaskBoard({
   };
 
   return (
-    <section className="card" aria-label="每日任务清单">
-      <div className="card-header">
-        <h2 className="card-title">今日行动清单</h2>
-        <span className="card-kicker">先守核心底线，再做弹性加分</span>
-      </div>
-
+    <div>
       {yesterdayUnfinishedCount > 0 && (
-        <div className="carryover-banner">
+        <div className="carryover-card">
           <span>
-            昨日有 <strong>{yesterdayUnfinishedCount}</strong> 项未完成，需要平滑接力到今天吗？
+            昨日有 <strong>{yesterdayUnfinishedCount}</strong> 项未完成，是否顺延到今天？
           </span>
-          <div className="carryover-actions">
+          <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn btn-tinted btn-compact"
               onClick={() => onCarryOverYesterday('bonus')}
             >
-              放入弹性区
+              移入弹性区
             </button>
             <button
               type="button"
-              className="btn btn-primary btn-sm"
+              className="btn btn-plain btn-compact"
               onClick={() => onCarryOverYesterday('core')}
             >
-              放入核心区
+              移入核心区
             </button>
           </div>
         </div>
       )}
 
-      <form className="task-composer" onSubmit={handleSubmit}>
-        <div className="composer-row">
+      {/* 新建任务卡片 */}
+      <form className="composer-card" onSubmit={handleSubmit}>
+        <div className="composer-top">
           <input
             type="text"
-            className="composer-input-bare"
-            placeholder="写下一件具体可执行的事，回车直接加入..."
+            className="apple-field"
+            placeholder="添加一条具体可执行的新任务..."
             value={title}
             onChange={(e) => setTitle(e.target.value)}
+            aria-label="新任务名称"
           />
-          <button type="submit" className="btn btn-primary btn-sm">
-            <Plus size={14} />
-            加入
+          <button type="submit" className="btn btn-prominent">
+            <Plus size={16} />
+            加入计划
           </button>
         </div>
 
-        <div className="composer-controls">
-          <div className="segmented" role="group" aria-label="任务分层">
+        <div className="composer-bottom">
+          <div className="segmented" role="group" aria-label="选择任务分层">
             <button
               type="button"
-              className={tier === 'core' ? 'active-core' : ''}
+              aria-pressed={tier === 'core'}
               onClick={() => setTier('core')}
             >
-              <Flame size={13} />
               核心必做
             </button>
             <button
               type="button"
-              className={tier === 'bonus' ? 'active-bonus' : ''}
+              aria-pressed={tier === 'bonus'}
               onClick={() => setTier('bonus')}
             >
-              <Sparkles size={13} />
               弹性加分
             </button>
           </div>
 
-          <div className="chip-group" aria-label="预计耗时">
+          <div className="duration-chips" role="group" aria-label="预计耗时">
             {ESTIMATE_PRESETS.map((min) => (
               <button
                 key={min}
                 type="button"
-                className={`chip ${estimate === min ? 'selected' : ''}`}
+                className={`duration-chip ${estimate === min ? 'selected' : ''}`}
                 onClick={() => setEstimate(min)}
               >
                 {formatMinutes(min)}
@@ -230,52 +231,44 @@ export function TaskBoard({
         </div>
       </form>
 
-      {/* 核心必做分区 */}
-      <div className="tier-section">
-        <div className="tier-header">
-          <div className="tier-title">
-            <Flame size={14} style={{ color: 'var(--sage)' }} />
-            核心必做
-            <span className="tier-count">{coreTasks.length}</span>
-          </div>
-          <span className="tier-desc">全部完成即守住防破窗底线</span>
-        </div>
+      {/* 核心必做分组列表 */}
+      <div className="section-header-row">
+        <h3 className="section-header-title">核心必做 · {coreTasks.length}</h3>
+        <span className="section-header-meta">全部完成即守住当日防破窗底线</span>
+      </div>
+      <div className="grouped-list">
         {coreTasks.length === 0 ? (
-          <div className="empty-box">写下 2~3 件真正重要的事，让今天有清晰的支点。</div>
+          <div className="empty-row">写下 2~3 件今天真正要完成的事，建立适度紧迫感。</div>
         ) : (
-          <div className="task-list">{coreTasks.map(renderTaskCard)}</div>
+          coreTasks.map(renderTaskRow)
         )}
       </div>
 
-      {/* 弹性加分分区 */}
-      <div className="tier-section">
-        <div className="tier-header">
-          <div className="tier-title">
-            <Sparkles size={14} style={{ color: 'var(--terracotta)' }} />
-            弹性加分
-            <span className="tier-count">{bonusTasks.length}</span>
-          </div>
-          <span className="tier-desc">有余力再做，未完成不破窗</span>
-        </div>
+      {/* 弹性加分分组列表 */}
+      <div className="section-header-row">
+        <h3 className="section-header-title">弹性加分 · {bonusTasks.length}</h3>
+        <span className="section-header-meta">有余力再做，未完成绝不破窗</span>
+      </div>
+      <div className="grouped-list">
         {bonusTasks.length === 0 ? (
-          <div className="empty-box">把「顺手可做」的事项放进这里，不给核心计划施压。</div>
+          <div className="empty-row">将「顺手可做」的事项放在这里，避免把核心排满。</div>
         ) : (
-          <div className="task-list">{bonusTasks.map(renderTaskCard)}</div>
+          bonusTasks.map(renderTaskRow)
         )}
       </div>
 
-      {/* 今日手记微复盘 */}
-      <div className="reflection-box">
-        <div className="tier-header" style={{ marginBottom: 10 }}>
-          <div className="tier-title">今日手记</div>
-          <span className="tier-desc">记录节奏与状态，自动云同步</span>
-        </div>
-        <div className="mood-row">
+      {/* 今日手记分组卡片 */}
+      <div className="section-header-row">
+        <h3 className="section-header-title">今日手记</h3>
+        <span className="section-header-meta">记录节奏感受，自动同步至云端</span>
+      </div>
+      <section className="apple-card" aria-label="今日微复盘">
+        <div className="segmented" style={{ marginBottom: 12 }} role="group" aria-label="今日状态">
           {MOOD_OPTIONS.map((opt) => (
             <button
               key={opt.id}
               type="button"
-              className={`mood-chip ${mood === opt.id ? 'active' : ''}`}
+              aria-pressed={mood === opt.id}
               onClick={() => onUpdateReflection(reflection, mood === opt.id ? undefined : opt.id)}
             >
               {opt.label}
@@ -283,12 +276,13 @@ export function TaskBoard({
           ))}
         </div>
         <textarea
-          className="reflection-input"
-          placeholder="今天的余量安排舒服吗？在图书馆的状态如何？明天想微调什么？"
+          className="apple-textarea"
+          placeholder="今天的余量安排是否舒适？在图书馆的专注度如何？明天想微调什么？"
           value={reflection}
           onChange={(e) => onUpdateReflection(e.target.value, mood)}
+          aria-label="今日手记内容"
         />
-      </div>
-    </section>
+      </section>
+    </div>
   );
 }

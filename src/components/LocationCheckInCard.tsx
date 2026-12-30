@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Building2, Coffee, Home, Library, MapPin, Users } from 'lucide-react';
+import { Building2, CheckCircle2, Coffee, Home, Library, MapPin, Users } from 'lucide-react';
 import { LOCATION_META } from '../core/engine';
 import { LocationCheckIn, LocationType } from '../types/plan';
 
@@ -18,7 +18,7 @@ const LOCATION_LIST: { id: LocationType; icon: typeof Library }[] = [
 ];
 
 /**
- * 图书馆 / 人多的地方 出征打卡卡片（Apple Wallet 自习通行证风格）
+ * 图书馆与外出专注阵地打卡卡片（Apple 分组卡片风格）
  */
 export function LocationCheckInCard({
   checkIn,
@@ -51,54 +51,74 @@ export function LocationCheckInCard({
   const activeMeta = checkIn ? LOCATION_META[checkIn.location] : LOCATION_META[selectedLoc];
 
   return (
-    <section className="card" aria-label="图书馆与专注场景打卡">
-      <div className="card-header">
-        <h2 className="card-title">今日专注阵地</h2>
-        <span className="card-kicker">近 30 天外出 {recent30PublicDays} 天</span>
+    <section className="apple-card" aria-label="图书馆与专注场景打卡">
+      <div className="capacity-header" style={{ marginBottom: 12 }}>
+        <h2 className="card-headline">今日专注阵地</h2>
+        <span className="status-tag blue">近 30 天外出 {recent30PublicDays} 天</span>
       </div>
 
       {!editing && checkIn ? (
-        <div
-          className={`study-pass ${
-            LOCATION_META[checkIn.location].isPublicPlace ? '' : 'home-mode'
-          }`}
-        >
-          <div className="pass-top">
+        <div className="venue-pass-box">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
             <div>
-              <div className="pass-live-row">
-                {LOCATION_META[checkIn.location].isPublicPlace && (
-                  <span className="live-pulse" aria-hidden="true" />
-                )}
-                <span>
-                  {LOCATION_META[checkIn.location].isPublicPlace
-                    ? `自习通行证已激活 · +${activeMeta.xpBonus} XP`
-                    : '居家模式'}
-                </span>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 'var(--text-caption-1)',
+                  fontWeight: 600,
+                  color: LOCATION_META[checkIn.location].isPublicPlace
+                    ? 'var(--green-text)'
+                    : 'var(--label-2)',
+                  marginBottom: 4,
+                }}
+              >
+                <CheckCircle2 size={14} />
+                {LOCATION_META[checkIn.location].isPublicPlace
+                  ? `外出专注已激活 · +${activeMeta.xpBonus} XP`
+                  : '居家专注模式'}
               </div>
-              <div className="pass-place-title">{activeMeta.label}</div>
-              <div className="pass-tip">{activeMeta.tip}</div>
+              <div style={{ fontSize: 'var(--text-title-3)', fontWeight: 700 }}>
+                {activeMeta.label}
+              </div>
+              <div style={{ fontSize: 'var(--text-footnote)', color: 'var(--label-2)', marginTop: 4 }}>
+                {activeMeta.tip}
+              </div>
             </div>
+
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn btn-plain btn-compact"
               onClick={() => setEditing(true)}
             >
-              修改
+              更改
             </button>
           </div>
 
           {(checkIn.placeLabel || checkIn.companion) && (
-            <div className="pass-meta-strip">
+            <div
+              style={{
+                display: 'flex',
+                gap: 14,
+                flexWrap: 'wrap',
+                marginTop: 12,
+                paddingTop: 12,
+                borderTop: '0.5px solid var(--separator)',
+                fontSize: 'var(--text-footnote)',
+                color: 'var(--label)',
+              }}
+            >
               {checkIn.placeLabel && (
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <MapPin size={13} style={{ color: 'var(--sage)' }} />
+                  <MapPin size={14} style={{ color: 'var(--green)' }} />
                   {checkIn.placeLabel}
                 </span>
               )}
               {checkIn.companion && (
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <Users size={13} style={{ color: 'var(--terracotta)' }} />
-                  同行 · {checkIn.companion}
+                  <Users size={14} style={{ color: 'var(--accent)' }} />
+                  同行：{checkIn.companion}
                 </span>
               )}
             </div>
@@ -106,28 +126,30 @@ export function LocationCheckInCard({
         </div>
       ) : (
         <div>
-          <p style={{ margin: '0 0 12px', fontSize: '0.81rem', color: 'var(--text-secondary)' }}>
-            去人多的地方开启今天的第一步，打卡即激活环境专注加成：
+          <p style={{ margin: 0, fontSize: 'var(--text-footnote)', color: 'var(--label-2)' }}>
+            去图书馆或人多的地方学习，打卡即记录今日群体专注加成：
           </p>
 
-          <div className="location-grid">
+          <div className="venue-grid">
             {LOCATION_LIST.map(({ id, icon: Icon }) => {
               const meta = LOCATION_META[id];
               return (
                 <button
                   key={id}
                   type="button"
-                  className={`location-option ${selectedLoc === id ? 'selected' : ''}`}
+                  className={`venue-tile ${selectedLoc === id ? 'selected' : ''}`}
                   onClick={() => setSelectedLoc(id)}
                 >
-                  <div className="location-option-top">
+                  <div className="venue-tile-top">
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <Icon size={14} />
+                      <Icon size={15} style={{ color: 'var(--accent-text)' }} />
                       {meta.shortLabel}
                     </span>
-                    <span className="location-xp">+{meta.xpBonus}</span>
+                    <span style={{ color: 'var(--green-text)', fontSize: 'var(--text-caption-1)' }}>
+                      +{meta.xpBonus} XP
+                    </span>
                   </div>
-                  <span className="location-sub">
+                  <span style={{ fontSize: 'var(--text-caption-1)', color: 'var(--label-2)' }}>
                     {meta.isPublicPlace ? '人多高效率场' : '居家模式'}
                   </span>
                 </button>
@@ -135,32 +157,32 @@ export function LocationCheckInCard({
             })}
           </div>
 
-          <div className="checkin-inputs">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
             <input
               type="text"
-              className="text-input"
-              style={{ padding: '8px 11px', fontSize: '0.83rem' }}
+              className="apple-field"
               placeholder="具体位置（可选），如：主馆三楼东区靠窗"
               value={placeLabel}
               onChange={(e) => setPlaceLabel(e.target.value)}
+              aria-label="具体位置"
             />
             <input
               type="text"
-              className="text-input"
-              style={{ padding: '8px 11px', fontSize: '0.83rem' }}
-              placeholder="约了谁一起？（可选），如：室友 / 自习搭子"
+              className="apple-field"
+              placeholder="同行伙伴（可选），如：室友 / 自习搭子"
               value={companion}
               onChange={(e) => setCompanion(e.target.value)}
+              aria-label="同行伙伴"
             />
           </div>
 
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-sage" style={{ flex: 1 }} onClick={handleConfirm}>
-              <MapPin size={14} />
-              完成今日出征打卡
+            <button type="button" className="btn btn-prominent" style={{ flex: 1 }} onClick={handleConfirm}>
+              <MapPin size={16} />
+              完成出征打卡
             </button>
             {checkIn && (
-              <button type="button" className="btn btn-ghost" onClick={() => setEditing(false)}>
+              <button type="button" className="btn btn-tinted" onClick={() => setEditing(false)}>
                 取消
               </button>
             )}
@@ -168,9 +190,17 @@ export function LocationCheckInCard({
         </div>
       )}
 
-      <div className="card-footnote">
+      <div
+        style={{
+          marginTop: 14,
+          display: 'flex',
+          justifyContent: 'space-between',
+          fontSize: 'var(--text-caption-1)',
+          color: 'var(--label-2)',
+        }}
+      >
         <span>累计图书馆出征 {totalLibraryDays} 天</span>
-        <span>支持台式机与笔记本双端同步</span>
+        <span>换设备登录即实时同步</span>
       </div>
     </section>
   );

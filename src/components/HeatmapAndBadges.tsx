@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Award, Clock, Flame, Library, Scale, Shield, Trophy } from 'lucide-react';
+import { Clock, Flame, Library, Scale, Shield, Trophy } from 'lucide-react';
 import {
   AchievementBadge,
   GamificationStats,
@@ -19,22 +19,22 @@ type HeatmapMode = 'plan' | 'location';
 function renderBadgeIcon(icon: AchievementBadge['icon']) {
   switch (icon) {
     case 'library':
-      return <Library size={16} />;
+      return <Library size={17} />;
     case 'flame':
-      return <Flame size={16} />;
+      return <Flame size={17} />;
     case 'shield':
-      return <Shield size={16} />;
+      return <Shield size={17} />;
     case 'scale':
-      return <Scale size={16} />;
+      return <Scale size={17} />;
     case 'trophy':
-      return <Trophy size={16} />;
+      return <Trophy size={17} />;
     case 'clock':
-      return <Clock size={16} />;
+      return <Clock size={17} />;
   }
 }
 
 /**
- * 近 16 周双模式热力图（计划守卫 / 图书馆出征）与微浮雕勋章墙
+ * 16 周双视角热力图与 Apple 风格效率勋章墙
  */
 export function HeatmapAndBadges({
   stats,
@@ -62,135 +62,132 @@ export function HeatmapAndBadges({
   };
 
   return (
-    <section className="card bottom-section" aria-label="习惯热力图与成就徽章">
-      <div className="card-header">
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
-          <h2 className="card-title">16 周节奏足迹</h2>
-          <span className="card-kicker">点击任意日期格子可回看当天计划</span>
-        </div>
+    <div>
+      <section className="apple-card" aria-label="16 周节奏足迹热力图">
+        <div className="capacity-header" style={{ marginBottom: 14 }}>
+          <div>
+            <h2 className="card-headline">16 周节奏足迹</h2>
+            <div className="kpi-foot" style={{ marginTop: 2 }}>
+              点击任意日期格子可切回「今日计划」查看当天记录
+            </div>
+          </div>
 
-        <div className="segmented" role="group" aria-label="热力图模式切换">
-          <button
-            type="button"
-            className={mode === 'plan' ? 'active-core' : ''}
-            onClick={() => setMode('plan')}
-          >
-            计划守卫
-          </button>
-          <button
-            type="button"
-            className={mode === 'location' ? 'active-bonus' : ''}
-            onClick={() => setMode('location')}
-          >
-            图书馆出征
-          </button>
-        </div>
-      </div>
-
-      <div className="heatmap-wrap">
-        <div className="heatmap-grid" onMouseLeave={() => setHoveredCell(null)}>
-          {stats.heatmap.map((cell) => (
+          <div className="segmented" role="group" aria-label="热力图视角切换">
             <button
-              key={cell.date}
               type="button"
-              className={getCellClass(cell)}
-              onMouseEnter={() => setHoveredCell(cell)}
-              onClick={() => onSelectDate(cell.date)}
-              title={`${cell.date} · 核心 ${cell.coreCompleted}/${cell.coreTotal}`}
-              aria-label={`查看 ${cell.date} 的记录`}
-            />
-          ))}
+              aria-pressed={mode === 'plan'}
+              onClick={() => setMode('plan')}
+            >
+              计划守卫
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === 'location'}
+              onClick={() => setMode('location')}
+            >
+              图书馆出征
+            </button>
+          </div>
         </div>
 
-        <div className="heat-legend" aria-hidden="true">
-          <span>少</span>
-          {mode === 'plan' ? (
-            <>
-              <span className="heat-legend-swatch" style={{ background: 'var(--heat-0)' }} />
-              <span className="heat-legend-swatch" style={{ background: 'var(--heat-1)' }} />
-              <span className="heat-legend-swatch" style={{ background: 'var(--heat-2)' }} />
-              <span className="heat-legend-swatch" style={{ background: 'var(--heat-3)' }} />
-              <span className="heat-legend-swatch" style={{ background: 'var(--heat-4)' }} />
-            </>
-          ) : (
-            <>
-              <span className="heat-legend-swatch" style={{ background: 'var(--heat-0)' }} />
-              <span className="heat-legend-swatch" style={{ background: 'var(--heat-lib-2)' }} />
-              <span className="heat-legend-swatch" style={{ background: 'var(--heat-lib-3)' }} />
-            </>
-          )}
-          <span>多</span>
+        <div className="heatmap-container">
+          <div className="heatmap-grid" onMouseLeave={() => setHoveredCell(null)}>
+            {stats.heatmap.map((cell) => (
+              <button
+                key={cell.date}
+                type="button"
+                className={getCellClass(cell)}
+                onMouseEnter={() => setHoveredCell(cell)}
+                onClick={() => onSelectDate(cell.date)}
+                title={`${cell.date} · 核心 ${cell.coreCompleted}/${cell.coreTotal}`}
+                aria-label={`查看 ${cell.date} 的计划记录`}
+              />
+            ))}
+          </div>
+
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              fontSize: 'var(--text-caption-1)',
+              color: 'var(--label-2)',
+            }}
+            aria-hidden="true"
+          >
+            <span>少</span>
+            {(mode === 'plan'
+              ? ['var(--heat-0)', 'var(--heat-1)', 'var(--heat-2)', 'var(--heat-3)', 'var(--heat-4)']
+              : ['var(--heat-0)', 'var(--heat-lib-2)', 'var(--heat-lib-3)']
+            ).map((bg, i) => (
+              <span
+                key={i}
+                style={{ width: 10, height: 10, borderRadius: 2.5, background: bg, display: 'inline-block' }}
+              />
+            ))}
+            <span>多</span>
+          </div>
         </div>
+
+        {activeCell && (
+          <div className="heat-summary-bar">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <strong style={{ color: 'var(--label)', fontVariantNumeric: 'tabular-nums' }}>
+                {activeCell.date}
+              </strong>
+              <span>
+                核心底线 {activeCell.coreCompleted}/{activeCell.coreTotal}
+                {activeCell.isCoreCleared ? '（已守住）' : ''}
+              </span>
+              {activeCell.bonusCompleted > 0 && <span>弹性 +{activeCell.bonusCompleted}</span>}
+              {activeCell.shieldProtected && <span className="status-tag blue">护盾守护</span>}
+              {activeCell.location && (
+                <span className="status-tag green">
+                  {LOCATION_META[activeCell.location].shortLabel}
+                </span>
+              )}
+            </div>
+            <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+              有效专注 {formatMinutes(activeCell.focusedMinutes)}
+            </span>
+          </div>
+        )}
+      </section>
+
+      <div className="section-header-row">
+        <h3 className="section-header-title">
+          效率勋章 · {stats.achievements.filter((a) => a.unlocked).length}/{stats.achievements.length}
+        </h3>
+        <span className="section-header-meta">正向反馈加固「余量计划 + 去图书馆」双引擎</span>
       </div>
 
-      {activeCell && (
-        <div className="heat-tooltip">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <strong style={{ color: 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
-              {activeCell.date}
-            </strong>
-            <span>
-              核心底线 {activeCell.coreCompleted}/{activeCell.coreTotal}
-              {activeCell.isCoreCleared ? '（已守住）' : ''}
-            </span>
-            {activeCell.bonusCompleted > 0 && <span>弹性 +{activeCell.bonusCompleted}</span>}
-            {activeCell.shieldProtected && <span className="pill pill-slate">护盾守护</span>}
-            {activeCell.location && (
-              <span className="pill pill-sage">{LOCATION_META[activeCell.location].shortLabel}</span>
-            )}
-          </div>
-          <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-            有效专注 {formatMinutes(activeCell.focusedMinutes)}
-          </span>
-        </div>
-      )}
-
-      <div style={{ marginTop: 24, paddingTop: 20, borderTop: '1px solid var(--border)' }}>
-        <div className="tier-header" style={{ marginBottom: 4 }}>
-          <div className="tier-title">
-            <Award size={15} style={{ color: 'var(--terracotta)' }} />
-            效率勋章
-            <span className="tier-count">
-              {stats.achievements.filter((a) => a.unlocked).length}/{stats.achievements.length}
-            </span>
-          </div>
-          <span className="tier-desc">以持续的正向反馈加固「余量计划 + 去图书馆」双引擎</span>
-        </div>
-
-        <div className="badges-grid">
-          {stats.achievements.map((badge) => (
-            <div
-              key={badge.id}
-              className={`achievement-card ${badge.unlocked ? 'unlocked' : ''}`}
-            >
-              <div className="achievement-icon">{renderBadgeIcon(badge.icon)}</div>
-              <div style={{ minWidth: 0 }}>
-                <div
-                  style={{
-                    fontSize: '0.85rem',
-                    fontWeight: 600,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <span>{badge.title}</span>
-                  <span
-                    className={`pill ${badge.unlocked ? 'pill-sage' : 'pill-muted'}`}
-                    style={{ fontSize: '0.67rem', padding: '1px 7px' }}
-                  >
-                    {badge.unlocked ? '已解锁' : badge.progressText}
-                  </span>
-                </div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 3 }}>
-                  {badge.description}
-                </div>
+      <div className="badges-grid">
+        {stats.achievements.map((badge) => (
+          <div key={badge.id} className={`badge-tile ${badge.unlocked ? 'unlocked' : ''}`}>
+            <div className="badge-icon-circle">{renderBadgeIcon(badge.icon)}</div>
+            <div style={{ minWidth: 0 }}>
+              <div
+                style={{
+                  fontSize: 'var(--text-subhead)',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span>{badge.title}</span>
+                <span className={`status-tag ${badge.unlocked ? 'green' : ''}`}>
+                  {badge.unlocked ? '已解锁' : badge.progressText}
+                </span>
+              </div>
+              <div style={{ fontSize: 'var(--text-footnote)', color: 'var(--label-2)', marginTop: 4 }}>
+                {badge.description}
               </div>
             </div>
-          ))}
-        </div>
+          </div>
+        ))}
       </div>
-    </section>
+    </div>
   );
 }

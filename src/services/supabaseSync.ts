@@ -352,6 +352,7 @@ export function subscribeSupabaseRealtime(
   const client = getSupabaseClient(config);
   if (!client) return () => {};
 
+  let disposed = false;
   const channel: RealtimeChannel = client
     .channel(`yinkai-plan-sync:${userId}`)
     .on(
@@ -363,6 +364,7 @@ export function subscribeSupabaseRealtime(
         filter: `user_id=eq.${userId}`,
       },
       (payload) => {
+        if (disposed) return;
         const nextRow = payload.new as { state?: PlanState } | undefined;
         const incoming = nextRow?.state;
         if (incoming && incoming.schemaVersion === 1 && incoming.days) {
@@ -371,6 +373,7 @@ export function subscribeSupabaseRealtime(
       }
     )
     .subscribe((status) => {
+      if (disposed) return;
       if (status === 'SUBSCRIBED') {
         onChannelStatus?.(true);
       } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -379,6 +382,7 @@ export function subscribeSupabaseRealtime(
     });
 
   return () => {
+    disposed = true;
     void client.removeChannel(channel);
   };
 }

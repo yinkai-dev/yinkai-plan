@@ -12,7 +12,7 @@ interface FocusTimerCardProps {
 }
 
 /**
- * 专注节奏舱（Braun × Apple 极简环形时钟）
+ * Apple Clock 风格专注节奏舱
  */
 export function FocusTimerCard({
   tasks,
@@ -78,8 +78,7 @@ export function FocusTimerCard({
   const mm = String(Math.floor(displaySeconds / 60)).padStart(2, '0');
   const ss = String(displaySeconds % 60).padStart(2, '0');
 
-  // 时钟进度环计算
-  const ringR = 68;
+  const ringR = 80;
   const ringCirc = 2 * Math.PI * ringR;
   const ringProgress =
     targetSeconds > 0
@@ -87,27 +86,27 @@ export function FocusTimerCard({
       : (elapsedSeconds % 3600) / 3600;
 
   return (
-    <section className="card" aria-label="任务专注计时器">
-      <div className="card-header">
-        <h2 className="card-title">专注节奏舱</h2>
-        <div className="segmented">
+    <section className="apple-card" aria-label="专注节奏舱">
+      <div className="capacity-header" style={{ marginBottom: 14 }}>
+        <h2 className="card-headline">专注节奏舱</h2>
+        <div className="segmented" role="group" aria-label="计时模式">
           <button
             type="button"
-            className={mode === 'pomodoro-25' ? 'active-core' : ''}
+            aria-pressed={mode === 'pomodoro-25'}
             onClick={() => handleChangeMode('pomodoro-25')}
           >
             25m
           </button>
           <button
             type="button"
-            className={mode === 'pomodoro-50' ? 'active-core' : ''}
+            aria-pressed={mode === 'pomodoro-50'}
             onClick={() => handleChangeMode('pomodoro-50')}
           >
             50m
           </button>
           <button
             type="button"
-            className={mode === 'stopwatch' ? 'active-core' : ''}
+            aria-pressed={mode === 'stopwatch'}
             onClick={() => handleChangeMode('stopwatch')}
           >
             正计时
@@ -116,14 +115,13 @@ export function FocusTimerCard({
       </div>
 
       <select
-        className="text-input"
-        style={{ width: '100%', padding: '8px 11px', fontSize: '0.83rem' }}
+        className="apple-field"
         value={activeTask?.id ?? ''}
         onChange={(e) => onSelectTask(e.target.value || null)}
         aria-label="选择要专注的任务"
       >
         {tasks.length === 0 ? (
-          <option value="">请先在左侧添加今日任务</option>
+          <option value="">请先在「今日计划」中添加任务</option>
         ) : (
           tasks.map((t) => (
             <option key={t.id} value={t.id}>
@@ -134,65 +132,77 @@ export function FocusTimerCard({
         )}
       </select>
 
-      <div className="timer-ring-shell">
-        <svg className="timer-ring-svg" viewBox="0 0 156 156" aria-hidden="true">
-          <circle className="timer-ring-bg" cx="78" cy="78" r={ringR} strokeWidth="5" />
+      <div className="timer-ring-wrap">
+        <svg viewBox="0 0 184 184" aria-hidden="true">
+          <circle className="ring-bg" cx="92" cy="92" r={ringR} strokeWidth="6" />
           <circle
             className="timer-ring-fg"
-            cx="78"
-            cy="78"
+            cx="92"
+            cy="92"
             r={ringR}
-            strokeWidth="5"
+            strokeWidth="6"
             strokeDasharray={ringCirc}
             strokeDashoffset={ringCirc * (1 - ringProgress)}
           />
         </svg>
-        <div className="timer-center-content">
-          <div className="timer-clock">
+        <div className="ring-center-text">
+          <div className="timer-digits">
             {mm}:{ss}
           </div>
-          <div className="timer-sub-mode">
+          <span className="ring-sub">
             {running ? '专注进行中' : mode === 'stopwatch' ? '自由正计时' : '番茄倒计时'}
-          </div>
+          </span>
         </div>
       </div>
 
-      <div className="timer-task-caption">
+      <div
+        style={{
+          textAlign: 'center',
+          fontSize: 'var(--text-footnote)',
+          color: 'var(--label-2)',
+          marginBottom: 16,
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+        }}
+      >
         {activeTask ? activeTask.title : '选择一个任务进入专注状态'}
       </div>
 
-      <div className="timer-actions">
+      <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
         <button
           type="button"
-          className="btn btn-accent"
+          className="btn btn-prominent"
           disabled={!activeTask}
           onClick={() => {
             setLastCompletedMsg('');
             setRunning((r) => !r);
           }}
         >
-          {running ? <Pause size={14} /> : <Play size={14} />}
-          {running ? '暂停' : elapsedSeconds > 0 ? '继续专注' : '开始专注'}
+          {running ? <Pause size={16} /> : <Play size={16} />}
+          {running ? '暂停专注' : elapsedSeconds > 0 ? '继续专注' : '开始专注'}
         </button>
 
         {elapsedSeconds >= 60 && activeTask && (
-          <button type="button" className="btn btn-sage" onClick={handleSettleNow}>
-            <Check size={14} />
-            入账
+          <button type="button" className="btn btn-tinted" onClick={handleSettleNow}>
+            <Check size={16} />
+            提前入账
           </button>
         )}
 
         {elapsedSeconds > 0 && (
           <button
             type="button"
-            className="icon-btn"
+            className="btn btn-tinted"
+            style={{ padding: '0 12px' }}
             onClick={() => {
               setRunning(false);
               setElapsedSeconds(0);
             }}
+            aria-label="重置计时"
             title="重置计时"
           >
-            <RotateCcw size={14} />
+            <RotateCcw size={16} />
           </button>
         )}
       </div>
@@ -200,9 +210,9 @@ export function FocusTimerCard({
       {lastCompletedMsg && (
         <div
           style={{
-            marginTop: 11,
-            fontSize: '0.76rem',
-            color: 'var(--sage)',
+            marginTop: 12,
+            fontSize: 'var(--text-footnote)',
+            color: 'var(--green-text)',
             textAlign: 'center',
             fontWeight: 600,
           }}
